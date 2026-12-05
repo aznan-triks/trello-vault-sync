@@ -350,3 +350,46 @@ describe("operations running at the same time", () => {
 		]);
 	});
 });
+
+describe("OAuth callback handling & orphan syncBase pruning", () => {
+	test("handleOAuthCallback saves a valid token when CSRF state matches", async () => {
+		const { instance, saveData } = plugin();
+		(instance as unknown as { rebuildRibbon: () => void }).rebuildRibbon = () => {};
+		(instance as unknown as { pendingOAuthState: string | null }).pendingOAuthState = "state-123";
+
+		await instance.handleOAuthCallback({
+			token: "ATTA1234567890abcdef1234567890abcdef",
+			state: "state-123",
+		});
+
+		expect(instance.settings.token).toBe("ATTA1234567890abcdef1234567890abcdef");
+		expect(saveData).toHaveBeenCalledTimes(1);
+	});
+
+	test("handleOAuthCallback rejects a mismatched CSRF state without overwriting the token", async () => {
+		const { instance, saveData } = plugin();
+		instance.settings.token = "existing-token-value";
+		(instance as unknown as { pendingOAuthState: string | null }).pendingOAuthState = "expected-state";
+
+		await instance.handleOAuthCallback({
+			token: "ATTA9999999999abcdef9999999999abcdef",
+			state: "wrong-state",
+		});
+
+		expect(instance.settings.token).toBe("existing-token-value");
+		expect(saveData).not.toHaveBeenCalled();
+	});
+
+	test("pruneOrphanSyncBases removes stale card bases no longer referenced in the vault", () => {
+		const { instance } = plugin();
+		instance.syncBases = { c1: { at: 1 }, c2: { at: 2 }, c3: { at: 3 } };
+		instance.vault = {
+			listNotes: () => [{ path: "A.md", basename: "A", folder: "", mtime: 0 }],
+			getCardRef: () => ({ cardId: "c2" }),
+		} as never;
+
+		const removed = instance.pruneOrphanSyncBases();
+		expect(removed).toBe(2);
+		expect(Object.keys(instance.syncBases)).toEqual(["c2"]);
+	});
+});

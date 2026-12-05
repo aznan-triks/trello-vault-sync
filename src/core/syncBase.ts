@@ -186,3 +186,19 @@ export function decideWithBase(input: SyncInput, base: SyncBase | undefined): Sy
 	const reason = arbitrated ? legacy.reason : direction === "merge" ? "both-changed" : direction === "pull" ? "remote-changed" : "local-changed";
 	return { ...legacy, direction, fields, reason };
 }
+
+/**
+ * Removes sync bases for card ids that are no longer referenced by any linked note
+ * in the vault, preventing unbounded `data.json` growth over time. Returns the
+ * number of entries pruned.
+ */
+export function pruneSyncBases(bases: Record<string, SyncBase>, activeCardIds: ReadonlySet<string>): number {
+	let pruned = 0;
+	for (const cardId of Object.keys(bases)) {
+		if (!activeCardIds.has(cardId)) {
+			Reflect.deleteProperty(bases, cardId);
+			pruned++;
+		}
+	}
+	return pruned;
+}

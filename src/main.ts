@@ -1,8 +1,9 @@
-import { Notice, Plugin, TFile } from "obsidian";
+import { Menu, Notice, Plugin, TFile, TFolder, type TAbstractFile } from "obsidian";
 import type { CommandContext } from "./commands/context";
 import * as noteCommands from "./commands/noteCommands";
 import { COMMANDS, type CommandDescriptor } from "./commands/registry";
 import * as syncCommands from "./commands/syncCommands";
+import { createCardFromActiveNote } from "./commands/createCardCommand";
 import { decideAutoSync, type AutoSyncEvent } from "./core/autoSyncSchedule";
 import { registeredBoards } from "./core/boardResolve";
 import { ConcurrencyGate } from "./core/concurrencyGate";
@@ -13,11 +14,17 @@ import { appendJournalEntry, prefixDryRunMessage, type JournalEntry, type LogLev
 import { OperationGuard } from "./core/operationGuard";
 import { normalizePersistedData } from "./core/pluginData";
 import type { IgnoredCards } from "./core/deletedNotes";
-import { scopedSyncBases, syncBaseEnv, type SyncBase, type SyncBaseStore } from "./core/syncBase";
+import { pruneSyncBases, scopedSyncBases, syncBaseEnv, type SyncBase, type SyncBaseStore } from "./core/syncBase";
 import { activeMappings } from "./core/labelProperty";
 import { sectionRulesFrom } from "./core/sections";
 import { trelloPropertyKeys } from "./core/trelloProperties";
 import { appendSyncRun, type SyncAction, type SyncRun } from "./core/syncHistory";
+import {
+	buildTrelloAuthorizeUrl,
+	generateOAuthState,
+	OBSIDIAN_AUTH_PROTOCOL_ACTION,
+	parseOAuthCallbackParams,
+} from "./core/trelloAuth";
 import type { AuditOptions } from "./features/auditShared";
 import type { FolderSyncOptions } from "./features/syncFolder";
 import type { NoteSyncOptions } from "./features/syncNote";
@@ -29,6 +36,7 @@ import { DEFAULT_SETTINGS, hasCredentials, normalizeSettings, type TrelloVaultSy
 import { redactSecrets, TrelloClient } from "./trello/client";
 import { ProgressPanel } from "./ui/ProgressPanel";
 import { CardView, VIEW_TYPE_TVS_CARD } from "./ui/CardView";
+import { OnboardingModal } from "./ui/OnboardingModal";
 import { SidebarView, VIEW_TYPE_TVS_SIDEBAR } from "./ui/SidebarView";
 
 /** How an operation ended — `busy` means it was refused because the same one was already running. */
@@ -70,23 +78,29 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 	private persistQueue: Promise<unknown> = Promise.resolve();
 	/** Tracked ribbon icon elements (with their title, for proper native removal) — removed and rebuilt by `rebuildRibbon()` when settings change. */
 	private configurableRibbonEls: { el: HTMLElement; title: string }[] = [];
+	/** True once the first-run setup wizard has been completed or dismissed. */
+	onboardingDismissed = false;
+	/** Expected CSRF state nonce for the currently pending OAuth redirect (null when none is pending). */
+	private pendingOAuthState: string | null = null;
+	/** Currently open setup wizard modal, notified if an OAuth callback lands while it is open. */
+	private activeOnboardingModal: OnboardingModal | null = null;
+	/** Compact status indicator in Obsidian's bottom status bar. */
+	private statusBarEl: HTMLElement | null = null;
 
 	override async onload(): Promise<void> {
 		this.registerView(VIEW_TYPE_TVS_SIDEBAR, (leaf) => new SidebarView(leaf, this));
+		// Always register the card view so toggling cardView.enabled works immediately without restarting Obsidian.
+		this.registerView(VIEW_TYPE_TVS_CARD, (leaf) => new CardView(leaf, this));
 
-		const { settingsRaw, journal, history, lastSyncAt, knownLinks, ignoredCards, syncBases } = normalizePersistedData(await this.loadData());
+		const { settingsRaw, journal, history, lastSyncAt, knownLinks, ignoredCards, syncBases, onboardingDismissed } =
+			normalizePersistedData(await this.loadData());
 		this.lastSyncAt = lastSyncAt;
 		this.knownLinks = knownLinks;
 		this.ignoredCards = ignoredCards;
 		this.syncBases = syncBases;
+		this.onboardingDismissed = onboardingDismissed;
 		this.settings = normalizeSettings(settingsRaw);
 		configureYieldEvery(this.settings.yieldEveryNotes);
-		if (this.settings.cardView.enabled) {
-			this.registerView(VIEW_TYPE_TVS_CARD, (leaf) => new CardView(leaf, this));
-			this.app.workspace.onLayoutReady(() => {
-				if (this.settings.cardView.openOnStartup) void this.openCardView();
-			});
-		}
 		this.journal = journal;
 		this.history = history;
 		this.vault = new ObsidianVault(
@@ -97,7 +111,19 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 		this.addSettingTab(new TrelloVaultSyncSettingsTab(this.app, this));
 		this.registerCommands();
 		this.registerRibbon();
+		this.registerOAuthHandler();
+		this.registerContextMenus();
+		this.initStatusBar();
 		this.registerAutoSync();
+
+		if (typeof this.app.workspace?.onLayoutReady === "function") {
+			this.app.workspace.onLayoutReady(() => {
+				if (this.settings.cardView.enabled && this.settings.cardView.openOnStartup) void this.openCardView();
+				if (this.settings.showOnboardingOnFirstRun && !this.onboardingDismissed && !hasCredentials(this.settings)) {
+					this.openOnboarding();
+				}
+			});
+		}
 	}
 
 	override onunload(): void {
@@ -112,6 +138,7 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 		this.refreshSidebarViews();
 		this.refreshCardViews();
 		this.rebuildRibbon();
+		this.updateStatusBar();
 	}
 
 	/** Writes settings, journal and sync history together into the plugin's own `data.json` — none of it a vault note (internal state, not a user-facing deliverable like the audit reports). */
@@ -126,6 +153,7 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 				knownLinks: this.knownLinks,
 				ignoredCards: this.ignoredCards,
 				syncBases: this.syncBases,
+				onboardingDismissed: this.onboardingDismissed,
 			}),
 		);
 		this.persistQueue = write.catch(() => undefined);
@@ -162,6 +190,7 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 	setLastRunConflicts(count: number): void {
 		this.lastRunConflicts = count;
 		this.refreshSidebarViews();
+		this.updateStatusBar();
 	}
 
 	/** Reflects a settings change (settings tab, or the palette's dry-run toggle) in any open sidebar. */
@@ -181,7 +210,7 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 	/** Opens the card view on the side chosen in the settings, or reveals it if already open. */
 	async openCardView(): Promise<void> {
 		if (!this.settings.cardView.enabled) {
-			new Notice("The card view is turned off - turn it on in the plugin settings (Card view tab), then restart Obsidian.");
+			new Notice("The card view is turned off — turn it on in the plugin settings (Card view tab).");
 			return;
 		}
 		const { workspace } = this.app;
@@ -554,6 +583,210 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 		await this.execute(title, body, opts);
 	}
 
+	/** Launches Trello OAuth authorization in the user's browser. */
+	startTrelloOAuth(): void {
+		if (!this.settings.apiKey.trim()) {
+			new Notice("Trello Vault Sync: enter your Trello API key before authorizing.");
+			return;
+		}
+		const returnUrl = this.settings.oauthReturnUrl.trim();
+		const state = returnUrl ? generateOAuthState() : undefined;
+		this.pendingOAuthState = state ?? null;
+		const url = buildTrelloAuthorizeUrl({
+			apiKey: this.settings.apiKey,
+			expiration: this.settings.oauthExpiration,
+			returnUrl,
+			state,
+		});
+		window.open(url, "_blank", "noopener");
+		new Notice(
+			returnUrl
+				? "Approve access in your browser — Trello will send the token back to Obsidian automatically."
+				: "Approve access in your browser, then copy the token shown by Trello and paste it into the Token field.",
+		);
+	}
+
+	/** Opens the guided 3-step setup wizard modal. */
+	openOnboarding(): void {
+		const modal = new OnboardingModal(this.app, this, () => {
+			if (this.activeOnboardingModal === modal) this.activeOnboardingModal = null;
+			if (!this.onboardingDismissed) {
+				this.onboardingDismissed = true;
+				void this.persist();
+			}
+		});
+		this.activeOnboardingModal = modal;
+		modal.open();
+	}
+
+	/** Registers `obsidian://trello-vault-sync-auth` so a static OAuth callback bridge can return tokens directly. */
+	private registerOAuthHandler(): void {
+		if (typeof this.registerObsidianProtocolHandler !== "function") return;
+		this.registerObsidianProtocolHandler(OBSIDIAN_AUTH_PROTOCOL_ACTION, (params) => {
+			void this.handleOAuthCallback(params);
+		});
+	}
+
+	async handleOAuthCallback(params: Record<string, string | undefined>): Promise<void> {
+		const expectedState = this.pendingOAuthState;
+		const parsed = parseOAuthCallbackParams(params, expectedState);
+		this.pendingOAuthState = null;
+		if (!parsed.ok) {
+			new Notice(`❌ ${parsed.message}`);
+			return;
+		}
+		this.settings.token = parsed.token;
+		if (parsed.apiKey && !this.settings.apiKey.trim()) {
+			this.settings.apiKey = parsed.apiKey;
+		}
+		await this.saveSettings();
+		new Notice("✅ Trello authorization token saved.");
+		this.activeOnboardingModal?.onOAuthTokenReceived();
+	}
+
+	/** Adds contextual Trello actions to Obsidian's right-click menu on notes and mapped folders. */
+	private registerContextMenus(): void {
+		if (typeof this.app.workspace?.on !== "function" || typeof this.registerEvent !== "function") return;
+		this.registerEvent(
+			this.app.workspace.on("file-menu", (menu: Menu, file: TAbstractFile) => {
+				this.populateFileMenu(menu, file);
+			}),
+		);
+	}
+
+	private populateFileMenu(menu: Menu, file: TAbstractFile): void {
+		if (!this.settings.showContextMenu || !hasCredentials(this.settings)) return;
+
+		if (file instanceof TFile && file.extension === "md") {
+			const note = this.vault.noteAt(file.path);
+			if (!note) return;
+			const ref = this.vault.getCardRef(note);
+			menu.addSeparator();
+			if (ref) {
+				menu.addItem((item) =>
+					item
+						.setTitle("Trello: Sync this note with its card")
+						.setIcon("refresh-cw")
+						.onClick(() => void noteCommands.syncNoteAt(this, note)),
+				);
+				menu.addItem((item) =>
+					item
+						.setTitle("Trello: Open card on Trello")
+						.setIcon("external-link")
+						.onClick(() => {
+							window.open(`https://trello.com/c/${encodeURIComponent(ref.cardId)}`, "_blank", "noopener");
+						}),
+				);
+				if (this.settings.cardView.enabled) {
+					menu.addItem((item) =>
+						item
+							.setTitle("Trello: Open the card view")
+							.setIcon("square-kanban")
+							.onClick(() => void this.openCardView()),
+					);
+				}
+			} else {
+				menu.addItem((item) =>
+					item
+						.setTitle("Trello: Link to a card...")
+						.setIcon("link-2")
+						.onClick(() => {
+							void this.app.workspace.openLinkText(file.path, "", false).then(() => noteCommands.linkActivePick(this));
+						}),
+				);
+				menu.addItem((item) =>
+					item
+						.setTitle("Trello: Create a card from this note")
+						.setIcon("plus-circle")
+						.onClick(() => {
+							void this.app.workspace.openLinkText(file.path, "", false).then(() => createCardFromActiveNote(this));
+						}),
+				);
+			}
+			return;
+		}
+
+		if (file instanceof TFolder) {
+			const mapping = this.settings.mappings.find((m) => m.folder === file.path);
+			if (!mapping) return;
+			menu.addSeparator();
+			menu.addItem((item) =>
+				item
+					.setTitle("Trello: Sync this folder with its list")
+					.setIcon("folder-sync")
+					.onClick(() => void syncCommands.runMapping(this, mapping)),
+			);
+		}
+	}
+
+	private initStatusBar(): void {
+		if (typeof this.addStatusBarItem !== "function") return;
+		this.statusBarEl = this.addStatusBarItem();
+		this.statusBarEl.addClass("tvs-status-bar");
+		this.statusBarEl.addEventListener("click", () => {
+			if (!hasCredentials(this.settings)) this.openOnboarding();
+			else void this.activateSidebarView();
+		});
+		this.updateStatusBar();
+	}
+
+	private updateStatusBar(): void {
+		const el = this.statusBarEl;
+		if (!el) return;
+		if (!this.settings.showStatusBar) {
+			el.addClass("is-hidden");
+			return;
+		}
+		el.removeClass("is-hidden");
+		el.removeClass("is-warn");
+		if (!hasCredentials(this.settings)) {
+			el.setText("Trello: Setup");
+			el.setAttribute("aria-label", "Click to open Trello Vault Sync setup wizard");
+			el.addClass("is-warn");
+			return;
+		}
+		if (this.isSyncing()) {
+			el.setText("Trello: Syncing...");
+			el.setAttribute("aria-label", "Trello sync in progress — click to open sidebar");
+			return;
+		}
+		if (this.settings.dryRun) {
+			el.setText("Trello: Dry run");
+			el.setAttribute("aria-label", "Dry run (simulation) mode is active — click to open sidebar");
+			el.addClass("is-warn");
+			return;
+		}
+		const conflicts = this.lastRunConflicts ?? 0;
+		if (this.settings.showConflictIndicator && conflicts > 0) {
+			el.setText(`Trello: ⚠ ${conflicts} conflict${conflicts === 1 ? "" : "s"}`);
+			el.setAttribute("aria-label", "Unresolved Trello sync conflicts — click to open sidebar");
+			el.addClass("is-warn");
+			return;
+		}
+		if (this.autoSyncPaused) {
+			el.setText("Trello: Auto-sync paused");
+			el.setAttribute("aria-label", "Auto-sync paused after repeated failures — click to open sidebar");
+			el.addClass("is-warn");
+			return;
+		}
+		const when = this.lastSyncAt
+			? `Last sync: ${new Date(this.lastSyncAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+			: "No sync yet this session";
+		el.setText("Trello: Ready");
+		el.setAttribute("aria-label", `${when} — click to open sidebar`);
+	}
+
+	/** Removes stale `syncBases` entries whose card id is no longer linked to any note in the vault. */
+	pruneOrphanSyncBases(): number {
+		if (!this.vault || Object.keys(this.syncBases).length === 0) return 0;
+		const activeIds = new Set<string>();
+		for (const note of this.vault.listNotes("")) {
+			const ref = this.vault.getCardRef(note);
+			if (ref) activeIds.add(ref.cardId);
+		}
+		return pruneSyncBases(this.syncBases, activeIds);
+	}
+
 	/** `run()` plus what auto-sync needs: the operation's outcome, and whether it is a background one. */
 	private async execute(
 		title: string,
@@ -569,6 +802,7 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 			return "busy";
 		}
 		this.pendingTitles.add(title);
+		this.updateStatusBar();
 		let release: (() => void) | null = null;
 		try {
 			const mustWait = this.gate.waiting > 0 || this.gate.active >= this.settings.maxConcurrentOperations;
@@ -583,6 +817,7 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 			this.lastRunEndedAt = Date.now();
 			// Nothing running or waiting any more: the next busy period starts with a clean slate.
 			if (this.pendingTitles.size === 0) this.guard.resetClaims();
+			this.updateStatusBar();
 		}
 	}
 
@@ -623,14 +858,16 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 		}
 	}
 
-	/** A sync finished cleanly: restart the auto-sync timer from now and lift a failure pause. */
+	/** A sync finished cleanly: restart the auto-sync timer from now, prune orphan sync bases, and lift a failure pause. */
 	private markSyncSucceeded(): void {
 		this.lastSyncAt = Date.now();
 		this.autoSyncFailures = 0;
+		this.pruneOrphanSyncBases();
 		if (this.autoSyncPaused) {
 			this.autoSyncPaused = false;
 			this.refreshSidebarViews();
 		}
+		this.updateStatusBar();
 	}
 
 	/** What the sidebar shows next to its auto-sync switch. */
@@ -669,6 +906,12 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 			id: "toggle-dry-run",
 			name: "Turn test mode (dry-run) on or off",
 			callback: () => noteCommands.toggleDryRun(this),
+		});
+
+		this.addCommand({
+			id: "open-setup-wizard",
+			name: "Open the setup wizard",
+			callback: () => this.openOnboarding(),
 		});
 	}
 

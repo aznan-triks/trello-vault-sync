@@ -39,8 +39,32 @@ describe("normalizePersistedData", () => {
 	});
 
 	test("handles a fresh install (undefined/null raw data)", () => {
-		expect(normalizePersistedData(undefined)).toEqual({ settingsRaw: undefined, journal: [], history: [], lastSyncAt: null, knownLinks: {}, ignoredCards: {}, syncBases: {} });
-		expect(normalizePersistedData(null)).toEqual({ settingsRaw: null, journal: [], history: [], lastSyncAt: null, knownLinks: {}, ignoredCards: {}, syncBases: {} });
+		expect(normalizePersistedData(undefined)).toEqual({
+			settingsRaw: undefined,
+			journal: [],
+			history: [],
+			lastSyncAt: null,
+			knownLinks: {},
+			ignoredCards: {},
+			syncBases: {},
+			onboardingDismissed: false,
+		});
+		expect(normalizePersistedData(null)).toEqual({
+			settingsRaw: null,
+			journal: [],
+			history: [],
+			lastSyncAt: null,
+			knownLinks: {},
+			ignoredCards: {},
+			syncBases: {},
+			onboardingDismissed: false,
+		});
+	});
+
+	test("normalizes onboardingDismissed strictly as boolean", () => {
+		expect(normalizePersistedData({ settings: {}, onboardingDismissed: true }).onboardingDismissed).toBe(true);
+		expect(normalizePersistedData({ settings: {}, onboardingDismissed: "yes" }).onboardingDismissed).toBe(false);
+		expect(normalizePersistedData({ settings: {} }).onboardingDismissed).toBe(false);
 	});
 
 	test("extracts a well-formed sync history", () => {

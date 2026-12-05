@@ -16,6 +16,8 @@ export interface PersistedData {
 	ignoredCards: IgnoredCards;
 	/** Card id -> what the linked pair looked like after its last successful sync. */
 	syncBases: Record<string, SyncBase>;
+	/** True once the user has completed or dismissed the first-run setup wizard. */
+	onboardingDismissed: boolean;
 }
 
 function normalizeKnownLinks(raw: unknown): Record<string, string[]> {
@@ -93,9 +95,29 @@ function isSyncRun(value: unknown): value is SyncRun {
  */
 export function normalizePersistedData(raw: unknown): PersistedData {
 	const hasSettingsKey = typeof raw === "object" && raw !== null && "settings" in raw;
-	if (!hasSettingsKey) return { settingsRaw: raw, journal: [], history: [], lastSyncAt: null, knownLinks: {}, ignoredCards: {}, syncBases: {} };
+	if (!hasSettingsKey) {
+		return {
+			settingsRaw: raw,
+			journal: [],
+			history: [],
+			lastSyncAt: null,
+			knownLinks: {},
+			ignoredCards: {},
+			syncBases: {},
+			onboardingDismissed: false,
+		};
+	}
 
-	const { settings, journal: rawJournal, history: rawHistory, lastSyncAt: rawLastSyncAt, knownLinks: rawKnown, ignoredCards: rawIgnored, syncBases: rawBases } = raw as {
+	const {
+		settings,
+		journal: rawJournal,
+		history: rawHistory,
+		lastSyncAt: rawLastSyncAt,
+		knownLinks: rawKnown,
+		ignoredCards: rawIgnored,
+		syncBases: rawBases,
+		onboardingDismissed: rawOnboardingDismissed,
+	} = raw as {
 		settings: unknown;
 		journal?: unknown;
 		history?: unknown;
@@ -103,6 +125,7 @@ export function normalizePersistedData(raw: unknown): PersistedData {
 		knownLinks?: unknown;
 		ignoredCards?: unknown;
 		syncBases?: unknown;
+		onboardingDismissed?: unknown;
 	};
 	const journal = Array.isArray(rawJournal) ? rawJournal.filter(isJournalEntry) : [];
 	const history = Array.isArray(rawHistory) ? rawHistory.filter(isSyncRun) : [];
@@ -115,5 +138,6 @@ export function normalizePersistedData(raw: unknown): PersistedData {
 		knownLinks: normalizeKnownLinks(rawKnown),
 		ignoredCards: normalizeIgnoredCards(rawIgnored),
 		syncBases: normalizeSyncBases(rawBases),
+		onboardingDismissed: rawOnboardingDismissed === true,
 	};
 }

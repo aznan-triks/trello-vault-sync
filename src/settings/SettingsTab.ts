@@ -1,4 +1,4 @@
-import { Notice, PluginSettingTab, Setting, TFile, requestUrl, type App, type ButtonComponent } from "obsidian";
+import { Notice, PluginSettingTab, Setting, TFile, type App, type ButtonComponent } from "obsidian";
 import type TrelloVaultSyncPlugin from "../main";
 import { ALL_SECTIONS, COMMANDS } from "../commands/registry";
 import { DEFAULT_ATTACHMENTS_KEY, DEFAULT_COVER_KEY, DEFAULT_LINKED_CARDS_KEY } from "../core/attachmentRef";
@@ -27,14 +27,8 @@ import type { OnCardArchived, OnCardDeleted, OnCardMoved } from "../core/cardFat
 import type { LabelSyncMode } from "../core/labelMerge";
 import type { MappingOverride } from "../core/mappingOverride";
 import type { ConflictPolicy } from "../core/syncDecision";
-import {
-	buildChangelogVersionCard,
-	filterAndGroupChangelog,
-	parseRawChangelogMarkdown,
-	type ChangelogViewMode,
-	type RawChangelogItem,
-} from "../core/changelog";
-import { BUNDLED_CHANGELOG } from "../core/bundledChangelog";
+import { ChangelogTabRenderer } from "./ChangelogTabRenderer";
+import { TRELLO_APP_KEY_URL, TRELLO_POWERUP_ADMIN_URL, type TrelloTokenExpiration } from "../core/trelloAuth";
 import { TrelloPickerSuggest, type IdName } from "../ui/TrelloPickerSuggest";
 import { DEFAULT_ACTIONS_PAGE_LIMIT, DEFAULT_RETRYABLE_STATUS_CODES } from "../trello/client";
 import { DEFAULT_DRY_RUN_PREFIX } from "../core/journal";
@@ -137,8 +131,12 @@ const CARD_VIEW_EDITABLE_LABELS: Record<CardViewEditableField, string> = {
 	archive: "archiving the card",
 };
 
-const CHANGELOG_RAW_URL = "https://raw.githubusercontent.com/aznan-triks/trello-vault-sync/master/CHANGELOG.md";
-const CHANGELOG_REPO_URL = "https://github.com/aznan-triks/trello-vault-sync/blob/master/CHANGELOG.md";
+const TOKEN_EXPIRATION_LABELS: Record<TrelloTokenExpiration, string> = {
+	"1hour": "1 hour",
+	"1day": "1 day",
+	"30days": "30 days",
+	never: "Never expires",
+};
 
 type SettingsTabId = "general" | "sync-rules" | "mappings" | "creation" | "card-view" | "automation" | "advanced" | "changelog";
 
@@ -183,21 +181,8 @@ export class TrelloVaultSyncSettingsTab extends PluginSettingTab {
 	private searchCountEl: HTMLElement | null = null;
 	private navEl: HTMLElement | null = null;
 
-	// Changelog viewer state
-	private changelogRawMarkdown: string = BUNDLED_CHANGELOG;
-	private changelogLoading = false;
-	private changelogFetchedAt: Date | null = null;
-	private clSearchQuery = "";
-	private clSortOrder: "desc" | "asc" = "desc";
-	private clViewMode: ChangelogViewMode = "plain";
-	private clActiveCats = new Set<string>(["Added", "Changed", "Fixed", "Removed", "Security"]);
-	private clVersionFrom = "all";
-	private clVersionTo = "all";
-	private clContentContainer: HTMLElement | null = null;
-	private clCounterEl: HTMLElement | null = null;
-	private clTimeEl: HTMLElement | null = null;
-	private clVersionFromSelect: HTMLSelectElement | null = null;
-	private clVersionToSelect: HTMLSelectElement | null = null;
+	// Changelog viewer delegated to ChangelogTabRenderer
+	private readonly changelogTab: ChangelogTabRenderer;
 	private staleCounts: Record<AlignCategory, number> | null = null;
 
 	constructor(
@@ -205,6 +190,7 @@ export class TrelloVaultSyncSettingsTab extends PluginSettingTab {
 		private readonly plugin: TrelloVaultSyncPlugin,
 	) {
 		super(app, plugin);
+		this.changelogTab = new ChangelogTabRenderer(() => this.display());
 	}
 
 	override display(): void {
@@ -341,6 +327,7 @@ export class TrelloVaultSyncSettingsTab extends PluginSettingTab {
 		const sections: Array<{ id: string; tab: SettingsTabId; render: (root: HTMLElement) => void }> = [
 			// Tab 1: General & Scope
 			{ id: "credentials", tab: "general", render: (el) => this.renderCredentials(el) },
+			{ id: "interface", tab: "general", render: (el) => this.renderInterfaceOptions(el) },
 			{ id: "scope", tab: "general", render: (el) => this.renderScope(el) },
 			{ id: "ribbon", tab: "general", render: (el) => this.renderRibbon(el) },
 			{ id: "audit-output", tab: "general", render: (el) => this.renderAuditOutput(el) },
@@ -415,8 +402,7 @@ export class TrelloVaultSyncSettingsTab extends PluginSettingTab {
 				if (
 					tab === "changelog" &&
 					!this.onlyChanged &&
-					("changelog".includes(this.searchQuery) ||
-						this.changelogRawMarkdown.toLowerCase().includes(this.searchQuery))
+					this.changelogTab.matchesQuery(this.searchQuery)
 				) {
 					sectionHasMatch = true;
 					matchCount++;
@@ -508,16 +494,34 @@ export class TrelloVaultSyncSettingsTab extends PluginSettingTab {
 			cls: "setting-item-description",
 			text:
 				"A single key/token pair for every command. It is stored in the plugin's own " +
-				"settings (data.json) — never copy it into a vault note.",
+				"settings (data.json) — never copy it into a vault note, and avoid committing data.json to Git.",
 		});
+
+		new Setting(root)
+			.setName("Guided setup wizard")
+			.setDesc("Step-by-step assistant to connect your Trello account, authorize with OAuth, and pick your board.")
+			.addButton((button) =>
+				button
+					.setButtonText("Launch setup wizard")
+					.setCta()
+					.onClick(() => {
+						this.plugin.openOnboarding();
+					}),
+			);
 
 		new Setting(root)
 			.setName("API key")
 			.setDesc(
 				createFragment((el) => {
 					el.createEl("a", {
-						text: "https://trello.com/app-key",
-						href: "https://trello.com/app-key",
+						text: TRELLO_APP_KEY_URL,
+						href: TRELLO_APP_KEY_URL,
+						attr: { target: "_blank", rel: "noopener" },
+					});
+					el.createSpan({ text: " · " });
+					el.createEl("a", {
+						text: "Power-Up Admin",
+						href: TRELLO_POWERUP_ADMIN_URL,
 						attr: { target: "_blank", rel: "noopener" },
 					});
 				}),
@@ -533,9 +537,34 @@ export class TrelloVaultSyncSettingsTab extends PluginSettingTab {
 					}),
 			);
 
+		new Setting(root)
+			.setName("Authorize with Trello (OAuth)")
+			.setDesc(
+				this.plugin.settings.oauthReturnUrl
+					? "Opens Trello in your browser and returns the token directly to Obsidian via your OAuth bridge URL."
+					: "Opens Trello's authorization screen with your API key pre-filled. Approve access, then paste the token below (or configure an OAuth return URL in Advanced for automatic return).",
+			)
+			.addDropdown((dropdown) => {
+				for (const [value, label] of Object.entries(TOKEN_EXPIRATION_LABELS)) {
+					dropdown.addOption(value, label);
+				}
+				dropdown.setValue(this.plugin.settings.oauthExpiration).onChange((value) => {
+					this.plugin.settings.oauthExpiration = value as TrelloTokenExpiration;
+					void this.save();
+				});
+			})
+			.addButton((button) =>
+				button
+					.setButtonText("Authorize")
+					.setCta()
+					.onClick(() => {
+						this.plugin.startTrelloOAuth();
+					}),
+			);
+
 		const tokenSetting = new Setting(root)
 			.setName("Token")
-			.setDesc("Personal token generated from the page above.")
+			.setDesc("Personal token generated via OAuth above (stored locally in data.json — keep out of public repositories).")
 			.setClass("tvs-secret");
 
 		tokenSetting.addText((text) => {
@@ -639,6 +668,79 @@ export class TrelloVaultSyncSettingsTab extends PluginSettingTab {
 					},
 				);
 			});
+	}
+
+	private renderInterfaceOptions(root: HTMLElement): void {
+		new Setting(root).setName("Interface & navigation").setHeading();
+		root.createEl("p", {
+			cls: "setting-item-description",
+			text: "Controls for the sidebar layout, Obsidian right-click menus, status bar indicator, and first-run wizard.",
+		});
+
+		this.track(
+			new Setting(root)
+				.setName("Show status bar indicator")
+				.setDesc("Displays a compact Trello sync status badge in Obsidian's bottom status bar.")
+				.addToggle((toggle) =>
+					toggle.setValue(this.plugin.settings.showStatusBar).onChange((value) => {
+						this.plugin.settings.showStatusBar = value;
+						void this.save();
+					}),
+				),
+			"showStatusBar",
+		);
+
+		this.track(
+			new Setting(root)
+				.setName("Show right-click menu actions")
+				.setDesc("Adds Trello sync, link, create, and open actions to Obsidian's right-click menu on notes and mapped folders.")
+				.addToggle((toggle) =>
+					toggle.setValue(this.plugin.settings.showContextMenu).onChange((value) => {
+						this.plugin.settings.showContextMenu = value;
+						void this.save();
+					}),
+				),
+			"showContextMenu",
+		);
+
+		this.track(
+			new Setting(root)
+				.setName("Collapse sidebar command sections")
+				.setDesc("On: secondary command groups start collapsed in the sidebar so Quick actions stay prominent. Off: every section starts expanded.")
+				.addToggle((toggle) =>
+					toggle.setValue(this.plugin.settings.sidebarCollapseSections).onChange((value) => {
+						this.plugin.settings.sidebarCollapseSections = value;
+						void this.save();
+					}),
+				),
+			"sidebarCollapseSections",
+		);
+
+		this.track(
+			new Setting(root)
+				.setName("Offer setup wizard on first launch")
+				.setDesc("Opens the guided setup wizard once when Obsidian starts with no Trello credentials configured.")
+				.addToggle((toggle) =>
+					toggle.setValue(this.plugin.settings.showOnboardingOnFirstRun).onChange((value) => {
+						this.plugin.settings.showOnboardingOnFirstRun = value;
+						void this.save();
+					}),
+				),
+			"showOnboardingOnFirstRun",
+		);
+
+		new Setting(root)
+			.setName("Pinned sidebar quick actions")
+			.setDesc(
+				`Currently ${this.plugin.settings.sidebarFavoriteCommandIds.length} command(s) pinned. Click the star icon next to any action in the sidebar to pin or unpin it.`,
+			)
+			.addButton((button) =>
+				button.setButtonText("Reset to defaults").onClick(() => {
+					this.plugin.settings.sidebarFavoriteCommandIds = [...DEFAULT_SETTINGS.sidebarFavoriteCommandIds];
+					void this.save();
+					this.display();
+				}),
+			);
 	}
 
 	private renderScope(root: HTMLElement): void {
@@ -984,7 +1086,7 @@ export class TrelloVaultSyncSettingsTab extends PluginSettingTab {
 			cls: "setting-item-description",
 			text: "A side panel that shows the Trello card of the open note, loaded with a single request, and lets you edit it. Each part below can be hidden or made read-only.",
 		});
-		this.track(this.toggleField(root, "Enable the card view", "Off: the view is not registered at the next start and nothing is requested. Takes effect after restarting Obsidian.", () => v.enabled, (x) => (v.enabled = x)), "cardView.enabled");
+		this.track(this.toggleField(root, "Enable the card view", "Off: the card view stays disabled and makes no Trello requests. Takes effect immediately.", () => v.enabled, (x) => (v.enabled = x)), "cardView.enabled");
 		this.track(this.toggleField(root, "Open at startup", "Open the card view when Obsidian starts.", () => v.openOnStartup, (x) => (v.openOnStartup = x)), "cardView.openOnStartup");
 		this.track(new Setting(root)
 			.setName("Side")
@@ -2992,301 +3094,31 @@ export class TrelloVaultSyncSettingsTab extends PluginSettingTab {
 			), "writeTrelloPluginNoteId");
 		this.renderCleanupHelper(root, "plugin-note-id");
 
+		this.track(
+			new Setting(expert)
+				.setName("OAuth return bridge URL")
+				.setDesc(
+					"Optional HTTPS page (such as docs/auth.html hosted on GitHub Pages and added to your Trello Power-Up's Allowed Origins) that forwards Trello's #token fragment to obsidian://trello-vault-sync-auth. Empty = manual copy-paste after browser authorization.",
+				)
+				.addText((text) =>
+					text
+						.setPlaceholder("https://your-user.github.io/trello-vault-sync/auth.html")
+						.setValue(this.plugin.settings.oauthReturnUrl)
+						.onChange((value) => {
+							this.plugin.settings.oauthReturnUrl = value.trim();
+							void this.save();
+						}),
+				),
+			"oauthReturnUrl",
+		);
+
 		this.renderTuning(expert);
 		this.renderReportLabels(expert);
 		root.appendChild(expert);
 	}
 
 	private renderChangelog(root: HTMLElement): void {
-		const container = root.createDiv({ cls: "tvs-cl" });
-
-		// 1) Header card
-		const headerCard = container.createDiv({ cls: "tvs-cl-header-card" });
-		const info = headerCard.createDiv({ cls: "tvs-cl-header-card__info" });
-		new Setting(info).setName("Changelog & Version History").setHeading();
-		const subtitle = info.createEl("p");
-		subtitle.createSpan({ text: "Fetched live from Git repository (" });
-		subtitle.createEl("a", {
-			text: "aznan-triks/trello-vault-sync",
-			href: CHANGELOG_REPO_URL,
-			cls: "tvs-cl-repo-link",
-		});
-		subtitle.createSpan({ text: ")" });
-
-		const actions = headerCard.createDiv({ cls: "tvs-cl-header-card__actions" });
-		this.clTimeEl = actions.createSpan({
-			cls: "tvs-cl-time",
-			text: this.changelogFetchedAt
-				? `Last Git sync: ${this.changelogFetchedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-				: "Bundled release notes",
-		});
-
-		const refreshBtn = actions.createEl("button", {
-			cls: "mod-cta",
-			text: "🔄 Refresh",
-		});
-		refreshBtn.addEventListener("click", () => {
-			void this.loadChangelog(true);
-		});
-
-		// 2) Filter Card
-		const filterCard = container.createDiv({ cls: "tvs-cl-filter-card" });
-
-		// Row 1: Search, View Mode, Sort
-		const row1 = filterCard.createDiv({ cls: "tvs-cl-filter-row" });
-
-		const searchWrap = row1.createDiv({ cls: "tvs-cl-search-wrap" });
-		const searchInput = searchWrap.createEl("input", {
-			type: "text",
-			cls: "tvs-cl-search-input",
-			placeholder: "🔍 Search version, keyword, fix...",
-			value: this.clSearchQuery,
-		});
-		searchInput.addEventListener("input", (e) => {
-			const target = e.target as HTMLInputElement;
-			this.clSearchQuery = target.value.trim().toLowerCase();
-			this.renderChangelogView();
-		});
-
-		this.clCounterEl = searchWrap.createSpan({ cls: "tvs-cl-counter" });
-
-		const controlGroup = row1.createDiv({ cls: "tvs-cl-control-group" });
-
-		// Segmented View Mode
-		const segmented = controlGroup.createDiv({ cls: "tvs-cl-segmented" });
-		const viewModes: Array<{ mode: ChangelogViewMode; label: string }> = [
-			{ mode: "all", label: "👁️ All" },
-			{ mode: "plain", label: "👤 Plain" },
-			{ mode: "tech", label: "💻 Technical" },
-		];
-		for (const vm of viewModes) {
-			const btn = segmented.createEl("button", {
-				cls: `tvs-cl-view-btn ${this.clViewMode === vm.mode ? "is-active" : ""}`,
-				text: vm.label,
-			});
-			btn.addEventListener("click", () => {
-				segmented.querySelectorAll(".tvs-cl-view-btn").forEach((b) => b.removeClass("is-active"));
-				btn.addClass("is-active");
-				this.clViewMode = vm.mode;
-				this.renderChangelogView();
-			});
-		}
-
-		// Sort Order Select
-		const sortSelect = controlGroup.createEl("select", { cls: "tvs-cl-select" });
-		const optDesc = sortSelect.createEl("option", { value: "desc", text: "🔽 Newest first" });
-		const optAsc = sortSelect.createEl("option", { value: "asc", text: "🔼 Oldest first" });
-		if (this.clSortOrder === "asc") optAsc.selected = true;
-		else optDesc.selected = true;
-		sortSelect.addEventListener("change", (e) => {
-			this.clSortOrder = (e.target as HTMLSelectElement).value as "desc" | "asc";
-			this.renderChangelogView();
-		});
-
-		// Row 2: Categories & Version Range
-		const row2 = filterCard.createDiv({ cls: "tvs-cl-filter-row tvs-cl-filter-row--border" });
-
-		const catGroup = row2.createDiv({ cls: "tvs-cl-cat-group" });
-		catGroup.createSpan({ cls: "tvs-cl-cat-label", text: "Categories:" });
-		const categories = [
-			{ name: "Added", icon: "✨" },
-			{ name: "Changed", icon: "⚡" },
-			{ name: "Fixed", icon: "🐛" },
-			{ name: "Removed", icon: "🗑️" },
-			{ name: "Security", icon: "🛡️" },
-		];
-		for (const cat of categories) {
-			const chip = catGroup.createEl("button", {
-				cls: `tvs-cl-cat-chip ${this.clActiveCats.has(cat.name) ? "is-active" : ""}`,
-				text: `${cat.icon} ${cat.name}`,
-			});
-			chip.setAttribute("data-cat", cat.name);
-			chip.addEventListener("click", () => {
-				if (this.clActiveCats.has(cat.name)) {
-					if (this.clActiveCats.size > 1) {
-						this.clActiveCats.delete(cat.name);
-						chip.removeClass("is-active");
-					}
-				} else {
-					this.clActiveCats.add(cat.name);
-					chip.addClass("is-active");
-				}
-				this.renderChangelogView();
-			});
-		}
-
-		// Version Range
-		const rangeGroup = row2.createDiv({ cls: "tvs-cl-control-group" });
-		rangeGroup.createSpan({ cls: "tvs-cl-cat-label", text: "Range:" });
-
-		this.clVersionFromSelect = rangeGroup.createEl("select", { cls: "tvs-cl-select" });
-		rangeGroup.createSpan({ text: "to", cls: "tvs-cl-range-to" });
-		this.clVersionToSelect = rangeGroup.createEl("select", { cls: "tvs-cl-select" });
-
-		this.clVersionFromSelect.addEventListener("change", (e) => {
-			this.clVersionFrom = (e.target as HTMLSelectElement).value;
-			this.renderChangelogView();
-		});
-		this.clVersionToSelect.addEventListener("change", (e) => {
-			this.clVersionTo = (e.target as HTMLSelectElement).value;
-			this.renderChangelogView();
-		});
-
-		// 3) Content Container
-		this.clContentContainer = container.createDiv({ cls: "tvs-cl-content" });
-
-		this.renderChangelogView();
-	}
-
-	/** `buildChangelogVersionCard`/`parseRawChangelogMarkdown` escape all raw text before emitting their whitelisted tags, so this is not a raw-innerHTML sink — parsing avoids the analyzer's blanket innerHTML flag without changing what actually renders. */
-	private renderSafeHtml(container: HTMLElement, html: string): void {
-		const parsed = new DOMParser().parseFromString(html, "text/html");
-		container.append(...Array.from(parsed.body.childNodes));
-	}
-
-	private renderChangelogView(): void {
-		if (!this.clContentContainer) return;
-		const container = this.clContentContainer;
-		container.empty();
-
-		const { introHtml, rawItems } = parseRawChangelogMarkdown(this.changelogRawMarkdown);
-
-		this.populateVersionSelects(rawItems);
-
-		const result = filterAndGroupChangelog(rawItems, {
-			searchQuery: this.clSearchQuery,
-			viewMode: this.clViewMode,
-			activeCats: this.clActiveCats,
-			sortOrder: this.clSortOrder,
-			versionFrom: this.clVersionFrom,
-			versionTo: this.clVersionTo,
-		});
-
-		if (this.clCounterEl) {
-			this.clCounterEl.setText(
-				`${result.processedItems.length} / ${rawItems.length} version${rawItems.length > 1 ? "s" : ""}`,
-			);
-		}
-
-		if (result.processedItems.length === 0) {
-			const empty = container.createDiv({ cls: "tvs-cl-empty" });
-			empty.createDiv({ cls: "tvs-cl-empty__icon", text: "🔍" });
-			empty.createDiv({ cls: "tvs-cl-empty__title", text: "No results found" });
-			empty.createDiv({
-				cls: "tvs-cl-empty__desc",
-				text: "No updates match your current filters.",
-			});
-			const resetBtn = empty.createEl("button", {
-				cls: "mod-cta",
-				text: "🔄 Reset filters",
-			});
-			resetBtn.addEventListener("click", () => {
-				this.resetChangelogFilters();
-			});
-			return;
-		}
-
-		if (introHtml) {
-			const introEl = container.createDiv();
-			this.renderSafeHtml(introEl, introHtml);
-		}
-
-		for (const group of result.dateGroups) {
-			const isHistorical =
-				group.date.toLowerCase().includes("history") ||
-				group.date.toLowerCase().includes("historique");
-			const groupEl = container.createDiv({ cls: "tvs-cl-date-group" });
-
-			const headerEl = groupEl.createDiv({ cls: "tvs-cl-date-header" });
-			headerEl.createSpan({
-				cls: "tvs-cl-date-header__title",
-				text: isHistorical ? `📜 ${group.date}` : `📅 ${group.date}`,
-			});
-			if (!isHistorical) {
-				headerEl.createSpan({
-					cls: "tvs-cl-counter",
-					text: `${group.versions.length} version${group.versions.length > 1 ? "s" : ""}`,
-				});
-			}
-
-			const listEl = groupEl.createDiv({ cls: "tvs-cl-versions-list" });
-			for (const item of group.versions) {
-				const cardWrapper = listEl.createDiv();
-				this.renderSafeHtml(cardWrapper, buildChangelogVersionCard(item));
-			}
-		}
-	}
-
-	private populateVersionSelects(rawItems: RawChangelogItem[]): void {
-		if (!this.clVersionFromSelect || !this.clVersionToSelect) return;
-		const uniqueVers = rawItems.map((i) => i.ver).filter((v, idx, a) => v && a.indexOf(v) === idx);
-		const currentFrom = this.clVersionFrom;
-		const currentTo = this.clVersionTo;
-
-		this.clVersionFromSelect.empty();
-		this.clVersionToSelect.empty();
-
-		this.clVersionFromSelect.createEl("option", { value: "all", text: "All versions" });
-		this.clVersionToSelect.createEl("option", { value: "all", text: "Latest version" });
-
-		for (const v of uniqueVers) {
-			this.clVersionFromSelect.createEl("option", { value: v, text: v });
-			this.clVersionToSelect.createEl("option", { value: v, text: v });
-		}
-
-		this.clVersionFromSelect.value = currentFrom;
-		this.clVersionToSelect.value = currentTo;
-	}
-
-	private resetChangelogFilters(): void {
-		this.clSearchQuery = "";
-		this.clSortOrder = "desc";
-		this.clViewMode = "plain";
-		this.clActiveCats = new Set(["Added", "Changed", "Fixed", "Removed", "Security"]);
-		this.clVersionFrom = "all";
-		this.clVersionTo = "all";
-		this.display();
-	}
-
-	private async loadChangelog(forceRefresh = false): Promise<void> {
-		if (this.changelogLoading) return;
-		this.changelogLoading = true;
-		if (this.clTimeEl) {
-			this.clTimeEl.setText("Fetching changelog from GitHub...");
-		}
-
-		try {
-			const headers = forceRefresh ? { "Cache-Control": "no-cache" } : undefined;
-			const res = await requestUrl({
-				url: CHANGELOG_RAW_URL,
-				method: "GET",
-				headers,
-				throw: false,
-			});
-			this.changelogLoading = false;
-			if (res.status >= 200 && res.status < 300 && res.text) {
-				this.changelogRawMarkdown = res.text;
-				this.changelogFetchedAt = new Date();
-				if (this.clTimeEl) {
-					this.clTimeEl.setText(
-						`Last Git sync: ${this.changelogFetchedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`,
-					);
-				}
-				new Notice("Changelog updated from GitHub.");
-				this.renderChangelogView();
-			} else {
-				if (this.clTimeEl) {
-					this.clTimeEl.setText("Git sync failed (using bundled changelog)");
-				}
-				new Notice(`Could not fetch changelog from GitHub (HTTP ${res.status}).`);
-			}
-		} catch (err) {
-			this.changelogLoading = false;
-			if (this.clTimeEl) {
-				this.clTimeEl.setText("Git sync error (using bundled changelog)");
-			}
-			new Notice(`Could not fetch changelog from GitHub: ${errorMessage(err)}`);
-		}
+		this.changelogTab.render(root);
 	}
 }
 

@@ -482,4 +482,56 @@ describe("SidebarView", () => {
 		listeners["active-leaf-change"]?.(leaf);
 		expect(content.children.length).toBeGreaterThan(0);
 	});
+
+	test("renders pinned quick actions and lets the user pin/unpin a command", async () => {
+		const ctx = fakeContext();
+		const view = new SidebarView({} as never, ctx);
+		await view.onOpen();
+
+		const content = (view as unknown as { contentEl: FakeElement }).contentEl;
+		const favBtns = content.querySelectorAll(".tvs-sidebar__fav-btn");
+		expect(favBtns.length).toBe(ctx.settings.sidebarFavoriteCommandIds.length);
+
+		const firstPin = content.querySelector(".tvs-sidebar__pin-btn");
+		expect(firstPin).not.toBeNull();
+		const beforeCount = ctx.settings.sidebarFavoriteCommandIds.length;
+		firstPin?.trigger("click", { stopPropagation: vi.fn() });
+		expect(ctx.settings.sidebarFavoriteCommandIds.length).not.toBe(beforeCount);
+		expect(ctx.saveSettings).toHaveBeenCalled();
+	});
+
+	test("shows active-note status card for the open markdown file", async () => {
+		const vault = new FakeVault();
+		await vault.create("Notes/Hero.md", "---\ntrello_board_card_id: b1;c42\n---\nHello");
+		const mockWorkspace = {
+			on: vi.fn(() => ({})),
+			getActiveFile: () => ({ path: "Notes/Hero.md", extension: "md" }),
+		};
+		const ctx = fakeContext({ vault, app: { workspace: mockWorkspace } as never });
+		const view = new SidebarView({} as never, ctx);
+		await view.onOpen();
+
+		const content = (view as unknown as { contentEl: FakeElement }).contentEl;
+		const noteCard = content.querySelector(".tvs-sidebar__note-card");
+		expect(noteCard?.classList.has("is-hidden")).toBe(false);
+		expect(noteCard?.querySelector(".tvs-sidebar__note-title")?.text).toBe("Hero");
+	});
+
+	test("offers setup wizard button in not-ready state when openOnboarding is provided", async () => {
+		const openOnboarding = vi.fn();
+		const ctx = fakeContext({
+			settings: { ...DEFAULT_SETTINGS, apiKey: "", token: "" },
+			openOnboarding,
+		});
+		const view = new SidebarView({} as never, ctx);
+		await view.onOpen();
+
+		const content = (view as unknown as { contentEl: FakeElement }).contentEl;
+		const wizardBtn = content.querySelectorAll("button").find((b) =>
+			b.querySelectorAll("span").some((s) => s.text === "Start setup wizard"),
+		);
+		expect(wizardBtn).toBeDefined();
+		wizardBtn?.trigger("click");
+		expect(openOnboarding).toHaveBeenCalledTimes(1);
+	});
 });

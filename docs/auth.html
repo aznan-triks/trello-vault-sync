@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>Trello Vault Sync — Obsidian Authorization Bridge</title>
+	<style>
+		:root {
+			color-scheme: light dark;
+			--bg: #1e1e2e;
+			--card: #262637;
+			--text: #e6e9ef;
+			--muted: #a6adc8;
+			--accent: #7c3aed;
+			--border: #3a3a52;
+		}
+		@media (prefers-color-scheme: light) {
+			:root {
+				--bg: #f6f7fb;
+				--card: #ffffff;
+				--text: #1f2328;
+				--muted: #57606a;
+				--accent: #6d28d9;
+				--border: #d8dee4;
+			}
+		}
+		body {
+			margin: 0;
+			min-height: 100vh;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+			background: var(--bg);
+			color: var(--text);
+			padding: 20px;
+		}
+		.card {
+			max-width: 460px;
+			width: 100%;
+			background: var(--card);
+			border: 1px solid var(--border);
+			border-radius: 12px;
+			padding: 24px;
+			box-shadow: 0 8px 30px rgba(0, 0, 0, 0.15);
+		}
+		h1 { margin: 0 0 8px; font-size: 1.25rem; }
+		p { margin: 0 0 16px; color: var(--muted); line-height: 1.5; }
+		.btn {
+			display: inline-block;
+			padding: 10px 18px;
+			background: var(--accent);
+			color: #fff;
+			text-decoration: none;
+			border-radius: 8px;
+			font-weight: 600;
+			border: none;
+			cursor: pointer;
+			font-size: 0.95rem;
+		}
+		.token-box {
+			margin-top: 16px;
+			padding: 10px;
+			background: var(--bg);
+			border: 1px solid var(--border);
+			border-radius: 8px;
+			font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+			font-size: 0.8rem;
+			word-break: break-all;
+			user-select: all;
+		}
+		.small { font-size: 0.82rem; margin-top: 12px; }
+		.hidden { display: none; }
+	</style>
+</head>
+<body>
+	<main class="card">
+		<h1 id="title">Returning to Obsidian...</h1>
+		<p id="status">Sending your Trello authorization token back to Trello Vault Sync. Nothing is stored on this page.</p>
+		<a id="open-link" class="btn hidden" href="#">Open in Obsidian</a>
+		<div id="fallback" class="hidden">
+			<p class="small">If Obsidian did not open automatically, copy this token and paste it in Trello Vault Sync settings:</p>
+			<div id="token-box" class="token-box"></div>
+		</div>
+	</main>
+	<script>
+		(function () {
+			var hash = window.location.hash.replace(/^#/, "");
+			var hashParams = new URLSearchParams(hash);
+			var queryParams = new URLSearchParams(window.location.search);
+			var token = hashParams.get("token") || queryParams.get("token") || "";
+			var state = queryParams.get("state") || hashParams.get("state") || "";
+			var error = queryParams.get("error") || hashParams.get("error") || "";
+
+			// Wipe the token from the browser URL bar and history immediately.
+			if (window.history && window.history.replaceState) {
+				window.history.replaceState(null, "", window.location.pathname);
+			}
+
+			var titleEl = document.getElementById("title");
+			var statusEl = document.getElementById("status");
+			var openLink = document.getElementById("open-link");
+			var fallbackEl = document.getElementById("fallback");
+			var tokenBox = document.getElementById("token-box");
+
+			if (error) {
+				titleEl.textContent = "Authorization cancelled";
+				statusEl.textContent = "Trello returned an error: " + error;
+				return;
+			}
+			if (!token) {
+				titleEl.textContent = "No token received";
+				statusEl.textContent = "This page is the OAuth redirect bridge for the Trello Vault Sync Obsidian plugin. Start authorization from Obsidian to use it.";
+				return;
+			}
+
+			var target = "obsidian://trello-vault-sync-auth?token=" + encodeURIComponent(token);
+			if (state) target += "&state=" + encodeURIComponent(state);
+
+			openLink.href = target;
+			openLink.classList.remove("hidden");
+			tokenBox.textContent = token;
+			fallbackEl.classList.remove("hidden");
+
+			window.location.href = target;
+		})();
+	</script>
+</body>
+</html>

@@ -114,6 +114,14 @@ export class CardView extends ItemView {
 	/** Shows the card of the active note. `force` asks Trello again; `redraw` redraws even when nothing changed. */
 	private async follow(force: boolean, redraw = false): Promise<void> {
 		const v = this.ctx.settings.cardView;
+		if (!v.enabled) {
+			this.controller?.abort();
+			this.forget();
+			this.message("The card view is turned off in settings.", [
+				{ label: "Open the plugin settings", run: () => this.openSettings() },
+			]);
+			return;
+		}
 		if (!force && !v.refreshWhenHidden && !this.isVisible()) {
 			this.stale = true;
 			return;

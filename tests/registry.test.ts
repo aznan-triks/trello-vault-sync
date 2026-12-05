@@ -2,7 +2,7 @@ import { describe, expect, test, vi } from "vitest";
 
 // registry.ts pulls in every command module, several of which import "obsidian"
 // (Notice, Modal, FuzzySuggestModal) — the npm package has no runtime (§9 of
-// CONTEXT.md), so any test that imports commands/ must stub it first.
+// AGENTS.md), so any test that imports commands/ must stub it first.
 vi.mock("obsidian", () => ({
 	Notice: class Notice {
 		constructor(_message?: string) {}
@@ -39,6 +39,7 @@ vi.mock("obsidian", () => ({
 }));
 
 import { ALL_SECTIONS, COMMANDS, type CommandTone } from "../src/commands/registry";
+import { DEFAULT_SETTINGS } from "../src/settings/types";
 
 const VALID_TONES: CommandTone[] = ["sync", "pull", "push", "link", "audit", "history", "default"];
 
@@ -70,6 +71,16 @@ describe("registry", () => {
 	test("every command belongs to a declared section", () => {
 		for (const command of COMMANDS) {
 			expect(ALL_SECTIONS, `${command.id} section`).toContain(command.section);
+		}
+	});
+
+	test("every default sidebar favorite and ribbon command id exists in the registry", () => {
+		const ids = new Set(COMMANDS.map((c) => c.id));
+		for (const fav of DEFAULT_SETTINGS.sidebarFavoriteCommandIds) {
+			expect(ids.has(fav), `sidebar favorite "${fav}"`).toBe(true);
+		}
+		for (const rib of DEFAULT_SETTINGS.ribbonCommandIds) {
+			expect(ids.has(rib), `ribbon command "${rib}"`).toBe(true);
 		}
 	});
 });

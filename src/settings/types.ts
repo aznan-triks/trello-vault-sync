@@ -53,8 +53,15 @@ import type { PhantomNoteScope } from "../core/phantomCardDestination";
 import type { ConflictPolicy } from "../core/syncDecision";
 import type { FolderMapping } from "../features/syncFolder";
 import type { BoardRef } from "../core/boardResolve";
+import {
+	DEFAULT_OAUTH_EXPIRATION,
+	DEFAULT_OAUTH_RETURN_URL,
+	normalizeOAuthReturnUrl,
+	normalizeTokenExpiration,
+	type TrelloTokenExpiration,
+} from "../core/trelloAuth";
 
-export type { CoverLocalFormat, OrphanCardScope, PhantomNoteScope };
+export type { CoverLocalFormat, OrphanCardScope, PhantomNoteScope, TrelloTokenExpiration };
 
 export type ChangeLogAvatarSize = "30" | "50" | "170" | "original";
 export const CHANGE_LOG_AVATAR_SIZES: readonly ChangeLogAvatarSize[] = ["30", "50", "170", "original"];
@@ -324,6 +331,21 @@ export interface TrelloVaultSyncSettings {
 	obsoleteLabelPropertyKeys: string[];
 	/** Configurable key renames/migrations (old frontmatter key -> new target key). */
 	keyMigrations: Record<string, string>;
+
+	/** Token lifetime requested during 1-click Trello OAuth authorization. */
+	oauthExpiration: TrelloTokenExpiration;
+	/** Optional HTTPS callback bridge URL (registered in the Trello Power-Up's Allowed Origins) that forwards `#token=` back to `obsidian://trello-vault-sync-auth`. Empty = manual token copy after Trello authorization. */
+	oauthReturnUrl: string;
+	/** Offer the guided setup wizard once when Obsidian opens with no Trello credentials configured. */
+	showOnboardingOnFirstRun: boolean;
+	/** Command ids pinned to the top "Quick actions" block in the sidebar. */
+	sidebarFavoriteCommandIds: string[];
+	/** Collapse command-directory sections by default in the sidebar so the view stays compact. */
+	sidebarCollapseSections: boolean;
+	/** Show a compact Trello status indicator in Obsidian's bottom status bar. */
+	showStatusBar: boolean;
+	/** Add Trello quick actions to Obsidian's right-click menu on notes and mapped folders. */
+	showContextMenu: boolean;
 }
 
 export const DEFAULT_CLEAN_UP_DURING_SYNC = true;
@@ -462,6 +484,13 @@ export const DEFAULT_SETTINGS: TrelloVaultSyncSettings = {
 	cleanUpDuringSync: DEFAULT_CLEAN_UP_DURING_SYNC,
 	obsoleteLabelPropertyKeys: [],
 	keyMigrations: {},
+	oauthExpiration: DEFAULT_OAUTH_EXPIRATION,
+	oauthReturnUrl: DEFAULT_OAUTH_RETURN_URL,
+	showOnboardingOnFirstRun: true,
+	sidebarFavoriteCommandIds: ["sync-active-note", "open-card-view", "sync-mapping", "undo-last-sync-run"],
+	sidebarCollapseSections: true,
+	showStatusBar: true,
+	showContextMenu: true,
 };
 
 /** Bounds for `autoSyncNoteChangeDelaySeconds` — under 2 s every keystroke pause would hit Trello. */
@@ -828,6 +857,15 @@ export function normalizeSettings(raw: unknown): TrelloVaultSyncSettings {
 		cleanUpDuringSync: input.cleanUpDuringSync !== false,
 		obsoleteLabelPropertyKeys: normalizeObsoleteLabelPropertyKeys(input.obsoleteLabelPropertyKeys),
 		keyMigrations: normalizeKeyMigrations(input.keyMigrations),
+		oauthExpiration: normalizeTokenExpiration(input.oauthExpiration),
+		oauthReturnUrl: normalizeOAuthReturnUrl(input.oauthReturnUrl),
+		showOnboardingOnFirstRun: input.showOnboardingOnFirstRun !== false,
+		sidebarFavoriteCommandIds: Array.isArray(input.sidebarFavoriteCommandIds)
+			? [...new Set(input.sidebarFavoriteCommandIds.filter((id): id is string => typeof id === "string" && id.trim() !== ""))]
+			: [...DEFAULT_SETTINGS.sidebarFavoriteCommandIds],
+		sidebarCollapseSections: input.sidebarCollapseSections !== false,
+		showStatusBar: input.showStatusBar !== false,
+		showContextMenu: input.showContextMenu !== false,
 	};
 	// Retired fields (replaced by the card-change choices) must not linger in data.json.
 	Reflect.deleteProperty(normalized, "allowDelete");

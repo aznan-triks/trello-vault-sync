@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { baseFromState, bodyKey, decideWithBase, dueKey, type SyncBase } from "../src/core/syncBase";
+import { baseFromState, bodyKey, decideWithBase, dueKey, pruneSyncBases, type SyncBase } from "../src/core/syncBase";
 import { decideSync, type SyncInput } from "../src/core/syncDecision";
 
 const T = 10_000_000;
@@ -180,5 +180,18 @@ describe("decideWithBase — checklists settled item by item", () => {
 
 	test("a field that moved still decides the direction beside the checklists", () => {
 		expect(decideWithBase({ ...input, checklistsByItem: true, localBody: "edited" }, base)).toMatchObject({ direction: "push", fields: { body: "push" } });
+	});
+});
+
+describe("pruneSyncBases", () => {
+	test("removes entries whose card id is no longer linked in the vault and keeps active ones", () => {
+		const bases: Record<string, SyncBase> = {
+			c1: { at: 1 },
+			c2: { at: 2 },
+			c3: { at: 3 },
+		};
+		const pruned = pruneSyncBases(bases, new Set(["c2"]));
+		expect(pruned).toBe(2);
+		expect(Object.keys(bases)).toEqual(["c2"]);
 	});
 });

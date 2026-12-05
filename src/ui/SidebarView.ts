@@ -21,9 +21,9 @@ export const VIEW_TYPE_TVS_SIDEBAR = "trello-vault-sync-sidebar";
 type NavSection = "All" | CommandSection;
 
 /**
- * Persistent sidebar counterpart to the command palette: compact action cards
- * with instant filtering, category navigation, quick dry-run toggle, and
- * persistent activity log, delegating to `src/commands/*.ts` handlers.
+ * Persistent sidebar command center: active-note status card, pinned quick
+ * actions, compact filterable command directory with collapsible sections,
+ * quick dry-run/auto-sync switches, and persistent activity log.
  */
 export class SidebarView extends ItemView {
 	/** Set by `render()` while the view is ready — null while `renderNotReady()` shows instead. */
@@ -31,6 +31,8 @@ export class SidebarView extends ItemView {
 	private journalEmptyEl: HTMLElement | null = null;
 	private journalCountBadgeEl: HTMLElement | null = null;
 	private commandsListEl: HTMLElement | null = null;
+	private noteCardEl: HTMLElement | null = null;
+	private favoritesEl: HTMLElement | null = null;
 	private activeTab: NavSection = "All";
 	private searchQuery = "";
 
@@ -68,7 +70,14 @@ export class SidebarView extends ItemView {
 				workspace.on("active-leaf-change", (leaf) => {
 					if (leaf === this.leaf && !this.hasContent()) {
 						this.render();
+						return;
 					}
+					this.refreshActiveNoteCard();
+				}),
+			);
+			this.registerEvent(
+				workspace.on("file-open", () => {
+					this.refreshActiveNoteCard();
 				}),
 			);
 		}
@@ -123,8 +132,6 @@ export class SidebarView extends ItemView {
 	 * `journalEl.empty()` looked like it worked but `ctx.journal` (persisted in
 	 * `data.json`) stayed untouched, so the entries came back on the next
 	 * `refresh()`/`appendJournalEntry()` (§C5 of `AUDIT_2026-09-25_ux-settings-features.md`).
-	 * `ctx.clearJournal` is optional so test fixtures without it don't break —
-	 * falls back to a display-only clear in that case.
 	 */
 	private async clearJournal(): Promise<void> {
 		if (this.ctx.clearJournal) await this.ctx.clearJournal();
@@ -144,6 +151,20 @@ export class SidebarView extends ItemView {
 		app.setting.openTabById("trello-vault-sync");
 	}
 
+	private runCommandById(id: string): void {
+		const cmd = COMMANDS.find((entry) => entry.id === id);
+		if (cmd) void cmd.run(this.ctx);
+	}
+
+	private toggleFavorite(id: string): void {
+		const current = this.ctx.settings.sidebarFavoriteCommandIds ?? [];
+		const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id];
+		this.ctx.settings.sidebarFavoriteCommandIds = next;
+		void this.ctx.saveSettings();
+		this.renderFavorites();
+		this.renderCommandList();
+	}
+
 	private render(): void {
 		const { contentEl } = this;
 		contentEl.empty();
@@ -152,6 +173,8 @@ export class SidebarView extends ItemView {
 		this.journalEmptyEl = null;
 		this.journalCountBadgeEl = null;
 		this.commandsListEl = null;
+		this.noteCardEl = null;
+		this.favoritesEl = null;
 
 		// Same predicate ctx.ready() uses, called directly (not through ready()) to
 		// avoid its Notice side effect firing on every render.
@@ -162,6 +185,10 @@ export class SidebarView extends ItemView {
 
 		this.renderHeader(contentEl);
 		this.renderQuickControls(contentEl);
+		this.noteCardEl = contentEl.createDiv({ cls: "tvs-sidebar__note-card" });
+		this.refreshActiveNoteCard();
+		this.favoritesEl = contentEl.createDiv({ cls: "tvs-sidebar__favorites" });
+		this.renderFavorites();
 		this.renderSearchAndNav(contentEl);
 		this.renderCommandsContainer(contentEl);
 		this.renderActivitySection(contentEl);
@@ -234,6 +261,87 @@ export class SidebarView extends ItemView {
 		);
 
 		this.renderAutoSyncRow(card);
+	}
+
+	/** Contextual status card for the currently active Obsidian note. */
+	private refreshActiveNoteCard(): void {
+		const card = this.noteCardEl;
+		if (!card) return;
+		card.empty();
+
+		const workspace = this.app?.workspace ?? this.ctx.app?.workspace;
+		const activeFile = typeof workspace?.getActiveFile === "function" ? workspace.getActiveFile() : null;
+		const isMarkdown = activeFile?.extension === "md";
+		const note = isMarkdown && typeof this.ctx.vault?.noteAt === "function" ? this.ctx.vault.noteAt(activeFile.path) : null;
+
+		if (!note) {
+			card.addClass("is-hidden");
+			return;
+		}
+		card.removeClass("is-hidden");
+
+		const ref = this.ctx.vault.getCardRef(note);
+		const top = card.createDiv({ cls: "tvs-sidebar__note-head" });
+		top.createSpan({ cls: "tvs-sidebar__note-title", text: note.basename });
+		top.createSpan({
+			cls: `tvs-badge ${ref ? "tvs-badge--ok" : ""}`,
+			text: ref ? "Linked" : "Unlinked",
+		});
+
+		const actions = card.createDiv({ cls: "tvs-sidebar__note-actions" });
+		if (ref) {
+			const syncBtn = actions.createEl("button", { cls: "tvs-sidebar__mini-btn mod-cta", text: "Sync note" });
+			syncBtn.addEventListener("click", () => this.runCommandById("sync-active-note"));
+			const cardBtn = actions.createEl("button", { cls: "tvs-sidebar__mini-btn", text: "Card view" });
+			cardBtn.addEventListener("click", () => this.runCommandById("open-card-view"));
+			const openTrelloBtn = actions.createEl("button", {
+				cls: "tvs-sidebar__mini-btn",
+				attr: { "aria-label": "Open card on Trello", title: "Open card on Trello" },
+				text: "Trello",
+			});
+			openTrelloBtn.addEventListener("click", () => {
+				window.open(`https://trello.com/c/${encodeURIComponent(ref.cardId)}`, "_blank", "noopener");
+			});
+		} else {
+			const linkBtn = actions.createEl("button", { cls: "tvs-sidebar__mini-btn mod-cta", text: "Link to card" });
+			linkBtn.addEventListener("click", () => this.runCommandById("link-active-note-pick"));
+			const createBtn = actions.createEl("button", { cls: "tvs-sidebar__mini-btn", text: "Create card" });
+			createBtn.addEventListener("click", () => this.runCommandById("create-card-from-active-note"));
+		}
+	}
+
+	/** Pinned quick actions right above the full filterable directory. */
+	private renderFavorites(): void {
+		const container = this.favoritesEl;
+		if (!container) return;
+		container.empty();
+
+		const ids = this.ctx.settings.sidebarFavoriteCommandIds ?? [];
+		const favs = ids
+			.map((id) => COMMANDS.find((cmd) => cmd.id === id))
+			.filter((cmd): cmd is CommandDescriptor => cmd !== undefined);
+
+		if (favs.length === 0) {
+			container.addClass("is-hidden");
+			return;
+		}
+		container.removeClass("is-hidden");
+
+		container.createDiv({ cls: "tvs-sidebar__favorites-title", text: "Quick actions" });
+		const grid = container.createDiv({ cls: "tvs-sidebar__favorites-grid" });
+		for (const cmd of favs) {
+			const btn = grid.createEl("button", {
+				cls: `tvs-sidebar__fav-btn tvs-sidebar__fav-btn--${cmd.tone}`,
+				attr: { "aria-label": `${cmd.name} — ${cmd.description}` },
+			});
+			setTooltip(btn, cmd.description);
+			const iconEl = btn.createSpan({ cls: "tvs-sidebar__fav-icon" });
+			setIcon(iconEl, cmd.icon);
+			btn.createSpan({ cls: "tvs-sidebar__fav-label", text: cmd.name });
+			btn.addEventListener("click", () => {
+				void cmd.run(this.ctx);
+			});
+		}
 	}
 
 	/** Same look as the dry-run row: a quick on/off switch for auto-sync, with its state (ON / OFF / PAUSED after failures). */
@@ -376,12 +484,17 @@ export class SidebarView extends ItemView {
 		}
 
 		if (activeTab === "All" && !query) {
+			const collapse = this.ctx.settings.sidebarCollapseSections !== false;
 			for (const section of ALL_SECTIONS) {
 				const sectionCommands = matches.filter((c) => c.section === section);
 				if (sectionCommands.length === 0) continue;
 
-				const sectionBox = this.commandsListEl.createDiv({ cls: "tvs-sidebar__section" });
-				const sectionHeader = sectionBox.createDiv({ cls: "tvs-sidebar__section-header" });
+				const shouldOpen = !collapse || section === "Active note";
+				const sectionBox = this.commandsListEl.createEl("details", {
+					cls: "tvs-sidebar__section",
+					...(shouldOpen ? { attr: { open: "" } } : {}),
+				});
+				const sectionHeader = sectionBox.createEl("summary", { cls: "tvs-sidebar__section-header" });
 				sectionHeader.createSpan({ cls: "tvs-sidebar__section-title", text: section });
 				sectionHeader.createSpan({ cls: "tvs-sidebar__section-count", text: String(sectionCommands.length) });
 
@@ -422,6 +535,21 @@ export class SidebarView extends ItemView {
 		if (this.activeTab === "All" && this.searchQuery) {
 			body.createSpan({ cls: "tvs-sidebar__action-badge", text: cmd.section });
 		}
+
+		const isPinned = (this.ctx.settings.sidebarFavoriteCommandIds ?? []).includes(cmd.id);
+		const pinBtn = actionEl.createEl("button", {
+			cls: `clickable-icon tvs-sidebar__pin-btn ${isPinned ? "is-pinned" : ""}`,
+			attr: {
+				"aria-label": isPinned ? "Unpin from quick actions" : "Pin to quick actions",
+				title: isPinned ? "Unpin from quick actions" : "Pin to quick actions",
+				tabindex: "-1",
+			},
+		});
+		setIcon(pinBtn, "star");
+		pinBtn.addEventListener("click", (e: MouseEvent) => {
+			if (typeof e?.stopPropagation === "function") e.stopPropagation();
+			this.toggleFavorite(cmd.id);
+		});
 
 		const arrow = actionEl.createSpan({ cls: "tvs-sidebar__action-arrow" });
 		setIcon(arrow, "chevron-right");
@@ -487,11 +615,23 @@ export class SidebarView extends ItemView {
 		box.createEl("h4", { cls: "tvs-sidebar__not-ready-title", text: "Trello Credentials Required" });
 		box.createEl("p", {
 			cls: "tvs-sidebar__not-ready-desc",
-			text: "Set your Trello API key and token in the plugin settings to enable synchronization, audits, and automation.",
+			text: "Connect your Trello account with the guided setup wizard or paste your API key and token in settings.",
 		});
 
-		const btn = box.createEl("button", {
-			cls: "mod-cta tvs-sidebar__not-ready-btn",
+		const actions = box.createDiv({ cls: "tvs-sidebar__not-ready-actions" });
+
+		if (this.ctx.openOnboarding) {
+			const wizardBtn = actions.createEl("button", {
+				cls: "mod-cta tvs-sidebar__not-ready-btn",
+			});
+			const wizardIcon = wizardBtn.createSpan({ cls: "tvs-sidebar__btn-icon" });
+			setIcon(wizardIcon, "sparkles");
+			wizardBtn.createSpan({ text: "Start setup wizard" });
+			wizardBtn.addEventListener("click", () => this.ctx.openOnboarding?.());
+		}
+
+		const btn = actions.createEl("button", {
+			cls: `${this.ctx.openOnboarding ? "" : "mod-cta "}tvs-sidebar__not-ready-btn`,
 		});
 		const btnIcon = btn.createSpan({ cls: "tvs-sidebar__btn-icon" });
 		setIcon(btnIcon, "settings");

@@ -225,3 +225,24 @@ describe("FolderPickerModal invalid folder (§C3)", () => {
 		expect(contentEl.querySelector(".tvs-confirm__error")).toBeNull();
 	});
 });
+
+describe("ConflictModal visual diff", () => {
+	test("highlights differing lines and toggles 'Show only differences'", () => {
+		const modal = new ConflictModal(
+			{} as never,
+			{ noteTitle: "Spec", localBody: "same\nlocal edit\nfooter", remoteBody: "same\nremote edit\nfooter" },
+			vi.fn(),
+		);
+		modal.onOpen();
+
+		const contentEl = (modal as unknown as { contentEl: FakeElement }).contentEl;
+		expect(contentEl.querySelectorAll(".tvs-conflict__row").length).toBe(3);
+		expect(contentEl.querySelectorAll(".tvs-conflict__row--changed").length).toBe(1);
+
+		const filterBtn = contentEl.querySelector(".tvs-conflict__filter-btn");
+		expect(filterBtn).not.toBeNull();
+		filterBtn?.trigger("click");
+		expect(contentEl.querySelectorAll(".tvs-conflict__row").length).toBe(1);
+		expect(contentEl.querySelectorAll(".tvs-conflict__row--changed").length).toBe(1);
+	});
+});

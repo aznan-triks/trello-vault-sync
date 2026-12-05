@@ -55,7 +55,7 @@ export async function syncOneMapping(ctx: CommandContext, direction?: "pull" | "
 	}).open();
 }
 
-async function runMapping(ctx: CommandContext, mapping: FolderMapping, direction?: "pull" | "push"): Promise<void> {
+export async function runMapping(ctx: CommandContext, mapping: FolderMapping, direction?: "pull" | "push"): Promise<void> {
 	const verb = direction === "pull" ? "Pull" : direction === "push" ? "Push" : "Sync";
 	await ctx.run(`${verb} — ${mapping.folder}`, async (reporter, signal) => {
 		return withHistoryRecording(ctx, mapping.folder, async (vault, onTrelloWrite) => {

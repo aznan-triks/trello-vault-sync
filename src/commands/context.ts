@@ -73,5 +73,9 @@ export interface CommandContext {
 	autoSyncState?(): "off" | "on" | "paused";
 	/** Turns auto-sync on/off (and lifts a failure pause). */
 	setAutoSyncEnabled?(enabled: boolean): Promise<void>;
+	/** Launches Trello OAuth authorization in the user's browser. */
+	startTrelloOAuth?(): void;
+	/** Opens the guided 3-step setup wizard. */
+	openOnboarding?(): void;
 	saveSettings(): Promise<void>;
 }
