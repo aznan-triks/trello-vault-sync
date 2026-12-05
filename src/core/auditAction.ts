@@ -36,7 +36,7 @@ export interface AuditEntry {
 
 /**
  * Ported from the reference proto's `describeAction_()` (old→new mapping),
- * translated to English (no French in `src/`, see CONTEXT.md §0). Unlike the
+ * translated to English (no French in `src/`, see AGENTS.md §0). Unlike the
  * proto's split between `describeAction_()` (detail only) and `writeRow()`
  * (the rest of the row), this assembles the full entry in one pure function,
  * as the feature spec asks for. Returns `null` for anything not in the

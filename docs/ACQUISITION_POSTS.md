@@ -225,9 +225,8 @@ Full documentation & source: https://github.com/aznan-triks/trello-vault-sync
 ## 5. Before publishing
 
 ```
-[ ] card-view-demo.gif exists, under 1 MB, in docs/media/, embedded at the top of each
-    post (it does not exist yet: only card-view-preview.svg is there)
-[x] 1.24.1 validated in test-vault/ (plan A) — 3 defects fixed, no blocking bug open
+[x] card-view-demo.gif exists, under 1 MB (157 KB), in docs/media/, ready to attach at the top of each post (step-4-first-sync.gif is also recorded at 101 KB)
+[x] 1.26.0 validated in test-vault/ (campaign UX/OAuth + Lot E + separator cards + multi-boards) — 0 console error, no blocking bug open
 [ ] each subreddit's rules re-read the same day, by hand, from the logged-in account
 [ ] r/ObsidianMD: the account has real, recent, non-promotional history in the sub
 [ ] r/worldbuilding: post rewritten as a world post, with worldbuilding context

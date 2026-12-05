@@ -7,7 +7,7 @@ Two-way sync between Obsidian notes and Trello cards: card side panel, folder ma
 
 A linked note and its Trello card stay in step, in both directions. Read and edit the card in Obsidian's sidebar, sync one note or a whole folder, compare both sides when they diverge, and undo the last run.
 
-![Trello Card View in Obsidian](docs/media/card-view-preview.svg)
+![Trello Card View in Obsidian](docs/media/card-view-demo.gif)
 
 ---
 
@@ -22,9 +22,9 @@ Get up and running in five steps. **Default settings work out of the box** — y
    - Select your default board (via live name search), then click **"Test"** to confirm access. *(Credentials stay local in `.obsidian/plugins/trello-vault-sync/data.json` — keep `data.json` out of public Git repos).*
 3. **Link your first note**: Open any note in your vault, open the command palette (`Ctrl+P` or `Cmd+P`), and run **"Link this note to a card I choose"** (or **"Link this note to the card with the same name"** for automatic title matching).
 4. **Run your first sync**: Run **"Sync this note with its card"**. The newest edit automatically updates the other side. *(Tip: Turn on Dry run in the sidebar anytime you want to preview a sync with zero writes).*
-   <!-- PENDING media: replace this comment with ![Step 4](docs/media/step-4-first-sync.gif) once recorded, max 1 MB. -->
+   ![Step 4 — First sync in Obsidian](docs/media/step-4-first-sync.gif)
 5. **Open the Card View**: Run **"Open the card view"** to open the interactive side panel in Obsidian's right sidebar. You can inspect card covers, toggle checklist items, adjust due dates, add comments, or edit descriptions live.
-   <!-- PENDING media: reuse docs/media/README.md scenario 1, then replace this comment with ![Step 5](docs/media/card-view-demo.gif). -->
+   ![Step 5 — Interactive Card View side panel](docs/media/card-view-demo.gif)
 
 Once one note syncs cleanly: **Settings → Mappings → Trello list ↔ folder** pairs a folder with a list, and **"Sync one folder with its list"** reconciles every note in it in one pass.
 

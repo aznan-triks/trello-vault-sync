@@ -7,10 +7,10 @@ This directory contains visual documentation assets for **Trello Vault Sync**.
 | File | Type | Description |
 |---|---|---|
 | `card-view-preview.svg` | Vector diagram | Dark-theme illustration showing Obsidian note side-by-side with the Card View side panel. |
-| `card-view-demo.gif` | Animated GIF — **not recorded yet** | Live recording showing the Card View following the active note and editing a field. |
-| `note-sync-demo.gif` | Animated GIF — **not recorded yet** | Live recording showing note linking and the first sync with visual feedback. |
+| `card-view-demo.gif` | Animated GIF (~157 KB) | Live recording showing the Card View following the active note and editing a field in Obsidian. |
+| `step-4-first-sync.gif` | Animated GIF (~101 KB) | Live recording showing the sidebar and a note sync run with live feedback. |
 
-Both GIFs are pending: the scenarios and their budgets are fixed below, the recordings are not.
+Both GIFs are recorded against a real Obsidian `test-vault` window and verified for active frame transitions (budget ≤ 1 MB each).
 `scripts/capture-side-panel-gif.py` drives the first scenario and refuses to write a file whose
 frames do not move, so a frozen capture cannot ship as a demo.
 

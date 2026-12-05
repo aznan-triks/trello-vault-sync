@@ -1,4 +1,4 @@
-// Automates the §8 CONTEXT.md greps that `tsc`/`vitest`/esbuild can't catch:
+// Automates the §8 AGENTS.md greps that `tsc`/`vitest`/esbuild can't catch:
 // a hardcoded "trello_xxx" frontmatter key outside its single DEFAULT_ constant,
 // and an isolation-breaking import into a layer that must stay Obsidian-free.
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -40,15 +40,15 @@ const OBSIDIAN_API_USAGE = /\bTFile\b|\bapp\.vault\b|\bapp\.workspace\b/;
 for (const file of ALL_SRC_FILES) {
 	const content = readFileSync(file, "utf8");
 	if ((file.startsWith(join("src", "core")) || file.startsWith(join("src", "trello"))) && OBSIDIAN_IMPORT.test(content)) {
-		errors.push(`${file}: imports "obsidian" — src/core/ and src/trello/ must stay testable in plain Node (CONTEXT.md §1.2).`);
+		errors.push(`${file}: imports "obsidian" — src/core/ and src/trello/ must stay testable in plain Node (AGENTS.md §1.2).`);
 	}
 	if (file.startsWith(join("src", "features")) && OBSIDIAN_API_USAGE.test(content)) {
-		errors.push(`${file}: references TFile/app.vault/app.workspace — src/features/ must depend on VaultGateway/TrelloClient only (CONTEXT.md §1.2).`);
+		errors.push(`${file}: references TFile/app.vault/app.workspace — src/features/ must depend on VaultGateway/TrelloClient only (AGENTS.md §1.2).`);
 	}
 }
 
 if (errors.length > 0) {
-	console.error(`check-hardcode: ${errors.length} violation(s) of CONTEXT.md §1.4/§1.2/§8:\n`);
+	console.error(`check-hardcode: ${errors.length} violation(s) of AGENTS.md §1.4/§1.2/§8:\n`);
 	for (const error of errors) console.error(`  ${error}`);
 	process.exit(1);
 }
