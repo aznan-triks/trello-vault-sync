@@ -544,7 +544,7 @@ export class CardView extends ItemView {
 			bar.max = Math.max(now.total, 1);
 		};
 		for (const item of checklist.checkItems) {
-			const row = details.createEl("div", { cls: "tvs-card-view__check" });
+			const row = details.createDiv({ cls: "tvs-card-view__check" });
 			const box = row.createEl("input", { attr: { type: "checkbox" } });
 			box.checked = item.state === "complete";
 			box.disabled = !editable;
@@ -687,7 +687,9 @@ export class CardView extends ItemView {
 
 	private formatDate(iso: string): string {
 		const format = this.ctx.settings.cardView.dateFormat;
-		return format ? moment(iso).format(format) : new Date(iso).toLocaleString();
+		if (!format) return new Date(iso).toLocaleString();
+		const momentFn = moment as (input: string) => { format: (fmt: string) => string };
+		return momentFn(iso).format(format);
 	}
 
 	private async renderText(el: HTMLElement, markdown: string, sourcePath: string): Promise<void> {

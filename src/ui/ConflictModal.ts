@@ -41,12 +41,12 @@ export class ConflictModal extends Modal {
 		if (diff.stats.changed > 0) parts.push(`${diff.stats.changed} changed`);
 		if (diff.stats.removed > 0) parts.push(`${diff.stats.removed} note-only`);
 		if (diff.stats.added > 0) parts.push(`${diff.stats.added} card-only`);
-		summary.createEl("span", {
+		summary.createSpan({
 			cls: "tvs-conflict__stats",
 			text: parts.length > 0 ? parts.join(" · ") : "Text bodies are identical (metadata or title differs).",
 		});
 		if (diff.truncated) {
-			summary.createEl("span", {
+			summary.createSpan({
 				cls: "tvs-conflict__truncated",
 				text: " (simplified diff for a very long note)",
 			});
@@ -112,7 +112,7 @@ export class ConflictModal extends Modal {
 
 	private renderCell(parent: HTMLElement, side: "left" | "right", lineNumber: number | null, text: string): void {
 		const cell = parent.createDiv({ cls: `tvs-conflict__cell tvs-conflict__cell--${side}` });
-		cell.createEl("span", {
+		cell.createSpan({
 			cls: "tvs-conflict__lineno",
 			text: lineNumber === null ? "" : String(lineNumber),
 		});

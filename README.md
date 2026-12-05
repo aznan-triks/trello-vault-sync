@@ -15,12 +15,11 @@ A linked note and its Trello card stay in step, in both directions. Read and edi
 
 Get up and running in five steps. **Default settings work out of the box** — you don't need to tweak complex configurations to start syncing.
 
-1. **Install the plugin**: In Obsidian, open **Settings → Community plugins → Browse**, search for **"Trello Vault Sync"**, install and enable it.
+1. **Install the plugin**: In Obsidian, open **Settings → Community plugins → Browse**, search for **"Trello Vault Sync"**, install and enable it. On a fresh setup without credentials, a 3-step **Setup wizard** opens automatically (or run **"Open the setup wizard"** anytime).
 2. **Connect your Trello board**:
-   - Open [trello.com/app-key](https://trello.com/app-key) in your browser.
-   - Copy your **API Key**.
-   - Click the authorization link on the same page to generate and copy your **Token**.
-   - In Obsidian, open **Settings → Trello Vault Sync**, paste your Key and Token, then type your board's name in the **Board id** search field. Click **"Test connection"** to confirm access.
+   - Open [trello.com/app-key](https://trello.com/app-key) in your browser and copy your **API Key**.
+   - Click **"Authorize"** in the plugin settings or setup wizard to open Trello's token screen (`1 hour`, `1 day`, `30 days`, or `Never expires`). If you host `docs/auth.html` on GitHub Pages and set **OAuth return bridge URL** in *Advanced → Expert settings*, the token returns automatically to Obsidian via `obsidian://trello-vault-sync-auth`; otherwise copy the token and paste it into **Token**.
+   - Select your default board (via live name search), then click **"Test"** to confirm access. *(Credentials stay local in `.obsidian/plugins/trello-vault-sync/data.json` — keep `data.json` out of public Git repos).*
 3. **Link your first note**: Open any note in your vault, open the command palette (`Ctrl+P` or `Cmd+P`), and run **"Link this note to a card I choose"** (or **"Link this note to the card with the same name"** for automatic title matching).
 4. **Run your first sync**: Run **"Sync this note with its card"**. The newest edit automatically updates the other side. *(Tip: Turn on Dry run in the sidebar anytime you want to preview a sync with zero writes).*
    <!-- PENDING media: replace this comment with ![Step 4](docs/media/step-4-first-sync.gif) once recorded, max 1 MB. -->
@@ -47,8 +46,9 @@ Five commands cover everyday work. The other thirty-odd — vault-wide sweeps, l
 
 **"Open the card view"** opens an interactive panel in Obsidian's right sidebar that follows your open note:
 
-- **Follows active note**: Automatically updates when you switch notes, displaying the linked card's cover, title, list, due date, labels, assigned members, description, checklists, attachments, custom fields, and comments.
-- **In-place live editing**: Toggle checklist tasks, update due dates, edit descriptions, add comments, or archive cards directly inside Obsidian.
+- **Follows active note**: Automatically updates when you switch notes or when Obsidian's metadata cache updates, displaying the linked card's cover, title, list, due date, labels, assigned members, description, checklists, attachments, custom fields, and comments.
+- **In-place live editing**: Toggle checklist tasks, update due dates, edit descriptions, add comments, move cards across lists or registered boards, or archive cards directly inside Obsidian.
+- **Instant enable/disable**: Toggle the card view on or off in settings without restarting Obsidian.
 - **Minimal API footprint**: Exactly one request per card, cached for a configurable duration. No background requests when the sidebar is hidden or when viewing unlinked notes.
 - **Per-card customization**: Click the gear icon (`⚙`) in the header to choose which sections (checklists, comments, custom fields, attachments) are visible on that specific card.
 
@@ -59,10 +59,10 @@ Five commands cover everyday work. The other thirty-odd — vault-wide sweeps, l
 Syncing between two systems shouldn't risk your notes. Trello Vault Sync is built with strict safety invariants:
 
 - **Undoable history**: Every sync run (active note, folder, or vault-wide) is recorded, up to the retention limit set in **Sync history**. The **"Undo the last sync"** command can revert vault writes and matching Trello writes.
-- **Visual Conflict Arbitration**: If both a note and its card changed since the last sync, the plugin flags a conflict and opens a side-by-side comparison modal so you can inspect differences and choose the winner.
+- **Visual Conflict Arbitration**: If both a note and its card changed since the last sync, the plugin flags a conflict and opens a side-by-side line diff modal highlighting added, removed, and changed lines with a *"Show only differences"* filter.
 - **Timestamp Preservation (`mtime`)**: Note cleanups and non-content metadata updates preserve the file's original modification date, preventing false sync loops or accidental overwrites.
 - **Non-Destructive Trashing**: The plugin never permanently deletes local notes; deleted notes are always moved safely to Obsidian's configured Trash (`.trash` or system trash).
-- **In-Stream Note Cleanup**: When you turn off a feature toggle in settings (e.g. Due dates or Card covers), the plugin automatically prunes safe stale frontmatter keys in-stream during subsequent syncs with **0 extra Trello API requests**, leaving user content strictly intact.
+- **In-Stream Note Cleanup & Base Pruning**: When you turn off a feature toggle in settings (e.g. Due dates or Card covers), the plugin prunes safe stale frontmatter keys in-stream with **0 extra Trello API requests**, and prunes orphan `syncBase` records after clean syncs so `data.json` stays lean.
 
 ---
 
@@ -173,12 +173,14 @@ Folder mappings may use note templates with dynamic placeholders: `{{TITLE}}`, `
 
 ```
 src/
-  core/       pure logic, no Obsidian and no network — where unit tests live
-  trello/     REST client with injected transport, retry/backoff, secret redaction
+  core/       pure logic, no Obsidian and no network — sync engine, OAuth auth, line diff, changelog
+  trello/     REST client with injected transport, multi-page actions, retry/backoff, secret redaction
   obsidian/   VaultGateway interface + concrete Obsidian API implementation
   features/   sync, card view actions, audit, and rollback engines
-  ui/         card view, sidebar view, progress panel, pickers, and modals
-  settings/   settings definitions and SettingsTab renderer
+  ui/         card view, sidebar view, onboarding wizard, progress panel, pickers, and modals
+  settings/   settings definitions, modular tab renderers (settings/tabs/*), and SettingsTab renderer
+docs/
+  auth.html   optional static HTTPS bridge forwarding Trello #token to obsidian://trello-vault-sync-auth
 ```
 
 `core/` never imports Obsidian or network modules. `features/` depends strictly on the `VaultGateway` and `TrelloClient` interfaces, allowing the entire sync engine and edge cases to run deterministically in Vitest.

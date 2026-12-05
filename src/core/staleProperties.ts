@@ -287,11 +287,8 @@ export function detectStaleChanges(params: DetectStaleParams): AlignChange[] {
 
 	// 9. Missing plugin note ID backfill: adds trello_plugin_note_id to linked notes lacking it
 	if (settings.writeTrelloPluginNoteId && hasCardRef) {
-		const hasPluginId =
-			frontmatter !== null &&
-			DEFAULT_TRELLO_PLUGIN_NOTE_ID_KEY in frontmatter &&
-			typeof frontmatter[DEFAULT_TRELLO_PLUGIN_NOTE_ID_KEY] === "string" &&
-			(frontmatter[DEFAULT_TRELLO_PLUGIN_NOTE_ID_KEY] as string).trim() !== "";
+		const pluginId = frontmatter?.[DEFAULT_TRELLO_PLUGIN_NOTE_ID_KEY];
+		const hasPluginId = typeof pluginId === "string" && pluginId.trim() !== "";
 		if (!hasPluginId) {
 			changes.push({
 				category: "missing-plugin-note-id",

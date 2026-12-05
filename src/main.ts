@@ -273,6 +273,7 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 				maxBackoffDelayMs: this.settings.maxBackoffDelayMs,
 				retryableStatusCodes: this.settings.retryableStatusCodes,
 				actionsPageLimit: this.settings.changeLogPageSize,
+				actionsMaxPages: this.settings.changeLogMaxPages,
 				onRetry: ({ attempt, maxAttempts, delayMs, status }) =>
 					reporter.log(
 						"warn",
@@ -939,7 +940,7 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 					el.style.color = customColor;
 					el.style.setProperty("--icon-color", customColor);
 					el.style.setProperty("--ribbon-icon-color", customColor);
-					const svg = typeof el.querySelector === "function" ? el.querySelector<SVGElement>("svg") : null;
+					const svg = el.querySelector?.("svg") ?? null;
 					if (svg) {
 						svg.style.color = customColor;
 						if (typeof svg.style.setProperty === "function") {

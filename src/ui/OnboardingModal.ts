@@ -70,7 +70,7 @@ export class OnboardingModal extends Modal {
 			{ n: 3, title: "3. Ready" },
 		];
 		for (const item of labels) {
-			const pill = stepsBar.createEl("span", {
+			const pill = stepsBar.createSpan({
 				cls: `tvs-onboarding__step ${this.step === item.n ? "is-active" : this.step > item.n ? "is-done" : ""}`,
 				text: item.title,
 			});
@@ -102,7 +102,7 @@ export class OnboardingModal extends Modal {
 			href: TRELLO_APP_KEY_URL,
 			attr: { target: "_blank", rel: "noopener" },
 		});
-		links.createEl("span", { text: " · " });
+		links.createSpan({ text: " · " });
 		links.createEl("a", {
 			text: "Trello Power-Up Admin",
 			href: TRELLO_POWERUP_ADMIN_URL,

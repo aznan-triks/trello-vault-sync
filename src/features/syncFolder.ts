@@ -511,7 +511,7 @@ export async function syncFolder(
 /**
  * What the duplicate check of "create cards for unlinked notes" reads: every card of the board (archived ones too) and its action history.
  * `null` when either read fails: a missing read must never look like "no such card", so nothing is created this pass (counted and logged as an error).
- * shortcut: `getActions` returns one page of history (`changeLogPageSize`, 1000 by default), so a card deleted long ago can be missing, upgrade by paging when such duplicates are reported.
+ * `getActions` paginates via `before=<lastId>` up to `settings.changeLogMaxPages` pages (`changeLogPageSize` actions per page).
  */
 async function readCreationHistory(
 	client: TrelloClient,

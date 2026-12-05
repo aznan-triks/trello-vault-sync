@@ -55,6 +55,10 @@ class FakeElement {
 		return this.createEl("div", options);
 	}
 
+	createSpan(options?: { cls?: string; text?: string }): FakeElement {
+		return this.createEl("span", options);
+	}
+
 	remove(): void {
 		if (this.parent) {
 			this.parent.children = this.parent.children.filter((c) => c !== this);

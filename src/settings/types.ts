@@ -33,7 +33,7 @@ import {
 	type OnCardDeleted,
 	type OnCardMoved,
 } from "../core/cardFate";
-import { DEFAULT_ACTIONS_PAGE_LIMIT, DEFAULT_RETRYABLE_STATUS_CODES } from "../trello/client";
+import { DEFAULT_ACTIONS_MAX_PAGES, DEFAULT_ACTIONS_PAGE_LIMIT, DEFAULT_RETRYABLE_STATUS_CODES } from "../trello/client";
 import { DEFAULT_YIELD_EVERY } from "../core/asyncUtil";
 import { DEFAULT_REPORT_LABELS } from "../core/auditReport";
 import { DEFAULT_CONTAINMENT_SCORE } from "../core/similarity";
@@ -219,6 +219,8 @@ export interface TrelloVaultSyncSettings {
 	retryableStatusCodes: number[];
 	/** Actions asked per Trello call by the change log (1-1000, Trello's own maximum). */
 	changeLogPageSize: number;
+	/** Maximum number of action pages fetched when a board exceeds `changeLogPageSize` actions. */
+	changeLogMaxPages: number;
 	/** Notes scanned between two pauses that let Obsidian repaint. */
 	yieldEveryNotes: number;
 	/** Score given to a note title that appears whole inside a card title (or the reverse) when linking by name. */
@@ -426,6 +428,7 @@ export const DEFAULT_SETTINGS: TrelloVaultSyncSettings = {
 	ownWriteGraceMs: 1500,
 	retryableStatusCodes: [...DEFAULT_RETRYABLE_STATUS_CODES],
 	changeLogPageSize: DEFAULT_ACTIONS_PAGE_LIMIT,
+	changeLogMaxPages: DEFAULT_ACTIONS_MAX_PAGES,
 	yieldEveryNotes: DEFAULT_YIELD_EVERY,
 	nameContainmentScore: DEFAULT_CONTAINMENT_SCORE,
 	dryRunLogPrefix: DEFAULT_DRY_RUN_PREFIX,
@@ -737,6 +740,7 @@ export function normalizeSettings(raw: unknown): TrelloVaultSyncSettings {
 			DEFAULT_ACTIONS_PAGE_LIMIT,
 			Math.max(1, Math.round(safeNonNegativeNumber(input.changeLogPageSize, DEFAULT_SETTINGS.changeLogPageSize))),
 		),
+		changeLogMaxPages: Math.max(1, Math.round(safeNonNegativeNumber(input.changeLogMaxPages, DEFAULT_SETTINGS.changeLogMaxPages))),
 		yieldEveryNotes: Math.max(1, Math.round(safeNonNegativeNumber(input.yieldEveryNotes, DEFAULT_SETTINGS.yieldEveryNotes))),
 		nameContainmentScore: safeNonNegativeNumber(input.nameContainmentScore, DEFAULT_SETTINGS.nameContainmentScore, 1),
 		dryRunLogPrefix: safeString(input.dryRunLogPrefix, DEFAULT_SETTINGS.dryRunLogPrefix),

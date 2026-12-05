@@ -4,15 +4,19 @@
  * is done — this is a scheduling detail, not a user-facing threshold, so it
  * is a plain constant rather than a settings entry.
  */
+
 /**
- * The timer host: the real `window` under Obsidian (so a pop-out window keeps its
- * own timers), `globalThis` under the unit tests, which run in Node where there is
- * no `window` at all — `core/` must stay importable outside Obsidian (see CONTEXT §9).
+ * Schedules a callback on the real `window` when running inside Obsidian (so pop-out
+ * windows keep their own timers), falling back to Node's timer during offline Vitest
+ * runs (`core/` and `trello/` must stay importable outside Obsidian).
  */
-const timers: { setTimeout: (handler: TimerHandler, timeout?: number, ...args: unknown[]) => number } =
-	typeof window !== "undefined"
-		? window
-		: (typeof globalThis !== "undefined" ? globalThis : ({} as Window));
+export function scheduleTimeout(callback: () => void, ms: number): void {
+	if (typeof window !== "undefined") {
+		window.setTimeout(callback, ms);
+	} else {
+		setTimeout(callback, ms);
+	}
+}
 
 export const DEFAULT_YIELD_EVERY = 200;
 let yieldEvery = DEFAULT_YIELD_EVERY;
@@ -23,6 +27,6 @@ export function configureYieldEvery(everyN: number): void {
 
 export async function yieldPeriodically(index: number, everyN = yieldEvery): Promise<void> {
 	if (index > 0 && index % everyN === 0) {
-		await new Promise<void>((resolve) => timers.setTimeout(resolve, 0));
+		await new Promise<void>((resolve) => scheduleTimeout(resolve, 0));
 	}
 }

@@ -524,6 +524,47 @@ describe("TrelloClient — configurable retry statuses and page size", () => {
 		await new TrelloClient(CREDENTIALS, transport, { actionsPageLimit: 250 }).getActions("b1");
 		expect(calls[0]?.url).toContain("limit=250");
 	});
+
+	test("getActions paginates via before=<lastId> until a short page arrives or maxPages is reached", async () => {
+		const page1 = [
+			{ id: "a3", type: "updateCard", date: "2026-10-03T00:00:00Z", data: {} },
+			{ id: "a2", type: "updateCard", date: "2026-10-02T00:00:00Z", data: {} },
+		];
+		const page2 = [
+			{ id: "a2", type: "updateCard", date: "2026-10-02T00:00:00Z", data: {} },
+			{ id: "a1", type: "deleteCard", date: "2026-10-01T00:00:00Z", data: {} },
+		];
+		const page3 = [{ id: "a0", type: "createCard", date: "2026-09-30T00:00:00Z", data: {} }];
+		const { transport, calls } = stubTransport([ok(page1), ok(page2), ok(page3)]);
+
+		const actions = await new TrelloClient(CREDENTIALS, transport, {
+			actionsPageLimit: 2,
+			actionsMaxPages: 5,
+		}).getActions("b1", { since: "since-id" });
+
+		expect(calls).toHaveLength(3);
+		expect(new URL(calls[0]!.url).searchParams.get("before")).toBeNull();
+		expect(new URL(calls[1]!.url).searchParams.get("before")).toBe("a2");
+		expect(new URL(calls[2]!.url).searchParams.get("before")).toBe("a1");
+		expect(new URL(calls[2]!.url).searchParams.get("since")).toBe("since-id");
+		// Deduplicated and ordered newest-first
+		expect(actions.map((a) => a.id)).toEqual(["a3", "a2", "a1", "a0"]);
+	});
+
+	test("getActions respects actionsMaxPages cap and avoids infinite loops on repeated cursors", async () => {
+		const repeated = [
+			{ id: "a2", type: "updateCard", date: "2026-10-02T00:00:00Z", data: {} },
+			{ id: "a1", type: "updateCard", date: "2026-10-01T00:00:00Z", data: {} },
+		];
+		const { transport, calls } = stubTransport([ok(repeated), ok(repeated), ok(repeated)]);
+		const actions = await new TrelloClient(CREDENTIALS, transport, {
+			actionsPageLimit: 2,
+			actionsMaxPages: 2,
+		}).getActions("b1");
+
+		expect(calls).toHaveLength(2);
+		expect(actions.map((a) => a.id)).toEqual(["a2", "a1"]);
+	});
 });
 
 describe("TrelloClient — card view endpoints", () => {

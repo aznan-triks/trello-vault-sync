@@ -52,8 +52,9 @@ export function normalizeOAuthReturnUrl(value: unknown): string {
 /** Generates a random hex nonce for CSRF state verification during OAuth redirects. */
 export function generateOAuthState(): string {
 	const bytes = new Uint8Array(16);
-	if (typeof globalThis !== "undefined" && globalThis.crypto && typeof globalThis.crypto.getRandomValues === "function") {
-		globalThis.crypto.getRandomValues(bytes);
+	const webCrypto = typeof window !== "undefined" ? window.crypto : typeof crypto !== "undefined" ? crypto : undefined;
+	if (webCrypto && typeof webCrypto.getRandomValues === "function") {
+		webCrypto.getRandomValues(bytes);
 	} else {
 		for (let i = 0; i < bytes.length; i++) {
 			bytes[i] = Math.floor(Math.random() * 256);

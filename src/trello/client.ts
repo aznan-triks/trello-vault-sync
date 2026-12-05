@@ -7,6 +7,7 @@
  */
 
 import type { TrelloAction } from "../core/auditAction";
+import { scheduleTimeout } from "../core/asyncUtil";
 import { errorMessage } from "../core/errorMessage";
 
 export interface TrelloCredentials {
@@ -211,6 +212,8 @@ export interface TrelloClientOptions {
 	retryableStatusCodes?: readonly number[];
 	/** Actions asked per call of `getActions`. Default (and Trello's maximum): `DEFAULT_ACTIONS_PAGE_LIMIT`. */
 	actionsPageLimit?: number;
+	/** Maximum number of pages walked by `getActions` when a board has more than `actionsPageLimit` actions. Default: `DEFAULT_ACTIONS_MAX_PAGES`. */
+	actionsMaxPages?: number;
 }
 
 const API_ROOT = "https://api.trello.com/1";
@@ -255,18 +258,14 @@ function includeParams(includes?: CardIncludes): Record<string, string> {
 
 /** Status codes that are retried unless the caller says otherwise. */
 export const DEFAULT_RETRYABLE_STATUS_CODES: readonly number[] = [408, 429, 500, 502, 503, 504];
-/** Trello's own maximum for one page of actions (no automatic multi-page walk). */
+/** Trello's own maximum for one page of actions. */
 export const DEFAULT_ACTIONS_PAGE_LIMIT = 1000;
+/** Default ceiling on pages fetched by `getActions` (5 * 1000 = up to 5000 actions). */
+export const DEFAULT_ACTIONS_MAX_PAGES = 5;
 /** Extra fields requested on `memberCreator` — `avatarUrl` lets the HTML export show who did what without a separate per-member call. */
 const MEMBER_CREATOR_FIELDS = "avatarUrl,fullName";
 
-/** `window` under Obsidian (pop-out windows own their timers), `globalThis` under the Node test run. */
-const timers: { setTimeout: (handler: TimerHandler, timeout?: number, ...args: unknown[]) => number } =
-	typeof window !== "undefined"
-		? window
-		: (typeof globalThis !== "undefined" ? globalThis : ({} as Window));
-
-const defaultSleep = (ms: number) => new Promise<void>((resolve) => timers.setTimeout(resolve, ms));
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => scheduleTimeout(resolve, ms));
 
 /** Replace every occurrence of a secret with a marker, for logs and errors — exported so a caller building its own error message from an already-authenticated url (e.g. `features/attachmentDownload.ts`) can mask the same credentials without needing a `TrelloClient` instance. */
 export function redactSecrets(text: string, secrets: readonly string[]): string {
@@ -286,6 +285,7 @@ export class TrelloClient {
 	private readonly requestTimeoutMs: number;
 	private readonly retryable: ReadonlySet<number>;
 	private readonly actionsPageLimit: number;
+	private readonly actionsMaxPages: number;
 
 	constructor(
 		private readonly credentials: TrelloCredentials,
@@ -300,6 +300,7 @@ export class TrelloClient {
 		this.requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
 		this.retryable = new Set(options.retryableStatusCodes ?? DEFAULT_RETRYABLE_STATUS_CODES);
 		this.actionsPageLimit = options.actionsPageLimit ?? DEFAULT_ACTIONS_PAGE_LIMIT;
+		this.actionsMaxPages = Math.max(1, Math.round(options.actionsMaxPages ?? DEFAULT_ACTIONS_MAX_PAGES));
 	}
 
 	/** True when both halves of the single configured credential pair are present. */
@@ -417,21 +418,42 @@ export class TrelloClient {
 	/**
 	 * Board activity (`filter=all`: every action type, not Trello's narrower
 	 * default). `since`/`before` are action ids or ISO dates, passed through
-	 * unchanged — the caller decides which.
+	 * unchanged — the caller decides which. Walks older pages automatically via
+	 * `before=<lastId>` up to `maxPages` whenever Trello returns a full page,
+	 * stopping early as soon as a shorter page arrives or the signal aborts.
 	 */
 	async getActions(
 		boardId: string,
-		options: { since?: string; before?: string } = {},
+		options: { since?: string; before?: string; maxPages?: number } = {},
 		signal?: AbortSignal,
 	): Promise<TrelloAction[]> {
-		const params: Record<string, string> = {
-			filter: "all",
-			limit: String(this.actionsPageLimit),
-			memberCreator_fields: MEMBER_CREATOR_FIELDS,
-		};
-		if (options.since) params.since = options.since;
-		if (options.before) params.before = options.before;
-		return this.json<TrelloAction[]>(`/boards/${encodeURIComponent(boardId)}/actions`, params, signal);
+		const maxPages = Math.max(1, Math.round(options.maxPages ?? this.actionsMaxPages));
+		const collected: TrelloAction[] = [];
+		const seen = new Set<string>();
+		let before = options.before;
+
+		for (let page = 0; page < maxPages; page++) {
+			if (signal?.aborted) break;
+			const params: Record<string, string> = {
+				filter: "all",
+				limit: String(this.actionsPageLimit),
+				memberCreator_fields: MEMBER_CREATOR_FIELDS,
+			};
+			if (options.since) params.since = options.since;
+			if (before) params.before = before;
+
+			const batch = await this.json<TrelloAction[]>(`/boards/${encodeURIComponent(boardId)}/actions`, params, signal);
+			for (const action of batch) {
+				if (action.id && seen.has(action.id)) continue;
+				if (action.id) seen.add(action.id);
+				collected.push(action);
+			}
+			if (batch.length < this.actionsPageLimit) break;
+			const nextCursor = batch[batch.length - 1]?.id;
+			if (!nextCursor || nextCursor === before) break;
+			before = nextCursor;
+		}
+		return collected;
 	}
 
 	/**
