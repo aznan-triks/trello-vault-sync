@@ -502,13 +502,19 @@
 	background: var(--background-modifier-hover);
 }
 
-/* Filter search */
+/* Filter search & hidden toggles */
 .tvs-setting--hidden,
+.setting-item.tvs-setting--hidden,
 .tvs-settings__section.is-hidden,
 .tvs-settings__search-count.is-hidden,
+.tvs-settings__search-jump.is-hidden,
 .tvs-settings__nav.is-hidden,
-.is-hidden {
-	display: none !important;
+.tvs-status-bar.is-hidden,
+.tvs-sidebar .is-hidden,
+.tvs-sidebar__search-clear.is-hidden,
+.tvs-settings .is-hidden,
+.setting-item .is-hidden {
+	display: none;
 }
 
 .tvs-settings__search-count {

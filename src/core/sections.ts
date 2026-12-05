@@ -90,7 +90,7 @@ export function splitSections<T extends SectionCard>(cards: readonly T[], isSepa
 
 function propertySection(raw: unknown): string | null {
 	// A list property holding one item (`[Cities]`) names that item; a section named "2024" is read by YAML as a number.
-	const value = Array.isArray(raw) && raw.length === 1 ? raw[0] : raw;
+	const value: unknown = Array.isArray(raw) && raw.length === 1 ? (raw as unknown[])[0] : raw;
 	const text = typeof value === "string" ? value : typeof value === "number" ? String(value) : "";
 	return text.trim() === "" ? null : text.trim();
 }

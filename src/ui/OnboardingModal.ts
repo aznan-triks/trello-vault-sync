@@ -167,9 +167,10 @@ export class OnboardingModal extends Modal {
 				}),
 		);
 
+		const configDir = this.app.vault.configDir;
 		root.createDiv({
 			cls: "tvs-onboarding__security-note",
-			text: "Security note: your API key and token are stored locally in .obsidian/plugins/trello-vault-sync/data.json. Avoid committing data.json to public Git repositories.",
+			text: `Security note: your API key and token are stored locally in ${configDir}/plugins/trello-vault-sync/data.json. Avoid committing data.json to public Git repositories.`,
 		});
 
 		const actions = root.createDiv({ cls: "tvs-onboarding__actions" });

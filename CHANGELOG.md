@@ -4,6 +4,13 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.26.1] — 2026-12-06
+
+### Fixed
+
+- **Plain:** **Obsidian plugin review fixes** — Removed the word "Obsidian" from the plugin description, used the active vault config folder path in the setup wizard, and cleaned up TypeScript, timer, and CSS lint warnings.
+  **Technical:** Updated `manifest.json`/`package.json`/`README.md` description, `OnboardingModal.ts` (`app.vault.configDir`), `core/asyncUtil.ts` (avoid bare `setTimeout`), `core/sections.ts` & `settings/types.ts` (strict `unknown` narrowing), and removed `!important` in `styles.css`.
+
 ## [1.26.0] — 2026-12-06
 
 ### Added

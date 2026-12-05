@@ -1,7 +1,7 @@
 {
 	"name": "trello-vault-sync",
-	"version": "1.26.0",
-	"description": "Two-way sync between Obsidian notes and Trello cards: card side panel, folder mapping, link audits and undoable runs.",
+	"version": "1.26.1",
+	"description": "Two-way sync between your notes and Trello cards: card side panel, folder mapping, link audits and undoable runs.",
 	"main": "main.js",
 	"type": "module",
 	"private": true,

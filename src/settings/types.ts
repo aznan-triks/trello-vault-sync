@@ -625,11 +625,14 @@ function normalizeObsoleteLabelPropertyKeys(raw: unknown): string[] {
 function normalizeBoards(raw: unknown): BoardRef[] {
 	const seen = new Set<string>();
 	const boards: BoardRef[] = [];
-	for (const entry of Array.isArray(raw) ? raw : []) {
-		const id = safeString(entry?.id).trim();
+	const list: unknown[] = Array.isArray(raw) ? raw : [];
+	for (const entry of list) {
+		if (typeof entry !== "object" || entry === null) continue;
+		const rec = entry as Record<string, unknown>;
+		const id = safeString(rec.id).trim();
 		if (id === "" || seen.has(id)) continue;
 		seen.add(id);
-		boards.push({ id, name: safeString(entry?.name).trim() });
+		boards.push({ id, name: safeString(rec.name).trim() });
 	}
 	return boards;
 }

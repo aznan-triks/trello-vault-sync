@@ -14,7 +14,8 @@ export function scheduleTimeout(callback: () => void, ms: number): void {
 	if (typeof window !== "undefined") {
 		window.setTimeout(callback, ms);
 	} else {
-		setTimeout(callback, ms);
+		const { setTimeout: nodeSetTimeout } = globalThis;
+		nodeSetTimeout(callback, ms);
 	}
 }
 
