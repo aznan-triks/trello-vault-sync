@@ -517,6 +517,37 @@ describe("SidebarView", () => {
 		expect(noteCard?.querySelector(".tvs-sidebar__note-title")?.text).toBe("Hero");
 	});
 
+	test("refreshes active-note card when metadataCache resolves or changes", async () => {
+		const vault = new FakeVault();
+		await vault.create("Notes/Hero.md", "No frontmatter yet");
+		const metaListeners: Record<string, () => void> = {};
+		const mockApp = {
+			workspace: {
+				on: vi.fn(() => ({})),
+				getActiveFile: () => ({ path: "Notes/Hero.md", extension: "md" }),
+			},
+			metadataCache: {
+				on: vi.fn((event: string, cb: () => void) => {
+					metaListeners[event] = cb;
+					return {};
+				}),
+			},
+		};
+		const ctx = fakeContext({ vault, app: mockApp as never });
+		const view = new SidebarView({} as never, ctx);
+		await view.onOpen();
+
+		const content = (view as unknown as { contentEl: FakeElement }).contentEl;
+		const noteCard = content.querySelector(".tvs-sidebar__note-card");
+		expect(noteCard?.querySelector(".tvs-badge")?.text).toBe("Unlinked");
+
+		// Simulate linking the note, then metadataCache firing "changed"
+		const note = vault.noteAt("Notes/Hero.md")!;
+		await vault.setCardRef(note, { boardId: "b1", cardId: "c99" });
+		metaListeners.changed?.();
+		expect(noteCard?.querySelector(".tvs-badge")?.text).toBe("Linked");
+	});
+
 	test("offers setup wizard button in not-ready state when openOnboarding is provided", async () => {
 		const openOnboarding = vi.fn();
 		const ctx = fakeContext({

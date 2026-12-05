@@ -89,6 +89,11 @@ export class CardView extends ItemView {
 				if (cardId !== this.shownCardId) this.schedule();
 			}),
 		);
+		this.registerEvent(
+			metadataCache.on("resolved", () => {
+				if (this.shownCardId === null) this.schedule();
+			}),
+		);
 		await this.follow(false);
 	}
 

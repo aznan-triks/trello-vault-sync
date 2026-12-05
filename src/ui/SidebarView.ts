@@ -81,6 +81,19 @@ export class SidebarView extends ItemView {
 				}),
 			);
 		}
+		const metadataCache = this.app?.metadataCache ?? this.ctx.app?.metadataCache;
+		if (metadataCache && typeof metadataCache.on === "function" && typeof this.registerEvent === "function") {
+			this.registerEvent(
+				metadataCache.on("changed", () => {
+					this.refreshActiveNoteCard();
+				}),
+			);
+			this.registerEvent(
+				metadataCache.on("resolved", () => {
+					this.refreshActiveNoteCard();
+				}),
+			);
+		}
 	}
 
 	override onResize(): void {
