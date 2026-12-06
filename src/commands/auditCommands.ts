@@ -1,12 +1,15 @@
 import { Notice } from "obsidian";
 import type { CommandContext } from "./context";
+import { withHistoryRecording } from "./syncHistoryHelper";
 import { auditChanges } from "../features/auditChanges";
 import { auditLinks } from "../features/auditLinks";
 import { auditLocations } from "../features/auditLocations";
 import { exportChangesHtml } from "../features/exportChangesHtml";
+import { moveMisplacedNotes, scanMisplacedNotes } from "../features/fixLocations";
 import { DEFAULT_BOARD_LABEL, registeredBoards } from "../core/boardResolve";
 import type { ChangesSource } from "../features/auditShared";
 import { ListPickerModal } from "../ui/ListPickerModal";
+import { MultiSelectPickerModal } from "../ui/MultiSelectPickerModal";
 
 /**
  * Runs an audit on the board the user chose: asked at launch when "Ask which board to audit" is on (several boards only),
@@ -141,4 +144,75 @@ export async function openLinkReport(ctx: CommandContext): Promise<void> {
 		return;
 	}
 	await ctx.app.workspace.openLinkText(reportPath, "", false);
+}
+
+/** Scans linked notes outside their card's mapped folder and lets the user move chosen notes (undoable via history). */
+export async function fixMisplacedNotes(ctx: CommandContext): Promise<void> {
+	if (!ctx.ready(true)) return;
+	const mappedFolderByListId = new Map(
+		ctx.settings.mappings
+			.filter((mapping) => mapping.listId.trim() !== "")
+			.map((mapping) => [mapping.listId, mapping.folder]),
+	);
+	if (mappedFolderByListId.size === 0) {
+		new Notice("No list ↔ folder mapping defined in the plugin settings.");
+		return;
+	}
+	await forAuditBoard(ctx, (only) => scanAndMoveMisplacedNotes(ctx, only, mappedFolderByListId));
+}
+
+async function scanAndMoveMisplacedNotes(
+	ctx: CommandContext,
+	onlyBoardId: string,
+	mappedFolderByListId: ReadonlyMap<string, string>,
+): Promise<void> {
+	let misplaced: Awaited<ReturnType<typeof scanMisplacedNotes>> = [];
+	await ctx.run("Scan misplaced notes", async (reporter, signal) => {
+		const opts = ctx.auditOptions("locations");
+		misplaced = await scanMisplacedNotes(
+			ctx.vault,
+			ctx.client(reporter),
+			{
+				scope: opts.scope,
+				boardId: opts.boardId,
+				boards: opts.boards,
+				onlyBoardId,
+				excludedFolders: opts.excludedFolders,
+				ignoredCardIds: opts.ignoredCardIds,
+				mappedFolderByListId,
+				allowSubfolders: ctx.settings.locationAllowSubfolders,
+			},
+			reporter,
+			signal,
+		);
+		return misplaced.length === 0
+			? "Every mapped linked note is already in the right folder."
+			: `${misplaced.length} misplaced note(s) found — choose which to move.`;
+	});
+
+	if (misplaced.length === 0) return;
+
+	new MultiSelectPickerModal(
+		ctx.app,
+		"Move misplaced notes",
+		misplaced,
+		(item) =>
+			`${item.note.basename}: ${item.currentFolder || "(vault root)"} → ${item.expectedFolder || "(vault root)"} (${item.listName})`,
+		"Move selected",
+		(chosen) => {
+			if (chosen.length === 0) return;
+			void ctx.run("Move misplaced notes", async (reporter, signal) => {
+				return withHistoryRecording(ctx, ctx.settings.scope, async (vault) => {
+					const stats = await moveMisplacedNotes(vault, chosen, { dryRun: ctx.settings.dryRun }, reporter, signal);
+					reporter.count("moved", stats.moved);
+					reporter.count("skipped", stats.skipped);
+					reporter.count("errors", stats.errors);
+					return ctx.settings.dryRun
+						? `[Dry-run] Would move ${stats.moved} note(s).`
+						: `Moved ${stats.moved} note(s) · ${stats.skipped} skipped · ${stats.errors} error(s)`;
+				});
+			});
+		},
+		() => true,
+	).open();
 }

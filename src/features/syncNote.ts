@@ -192,6 +192,8 @@ export interface NoteSyncOptions {
 	 * modification-time rule alone, exactly as before the bases existed.
 	 */
 	syncBase?: SyncBaseStore;
+	/** Optional hook called whenever a note sync ends in a conflict, reporting the note's vault path. */
+	onConflict?: (notePath: string) => void;
 	/**
 	 * When a folder or vault pass started reading its cards (epoch ms). A pair whose base was recorded after that was
 	 * synced by another operation meanwhile: the card copy in hand is stale, so the pair is left for the next pass.

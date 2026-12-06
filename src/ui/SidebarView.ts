@@ -1,7 +1,14 @@
-import { ItemView, Setting, setIcon, setTooltip, type App, type WorkspaceLeaf } from "obsidian";
+import { ItemView, Notice, Setting, setIcon, setTooltip, type App, type WorkspaceLeaf } from "obsidian";
 import type { CommandContext } from "../commands/context";
 import { ALL_SECTIONS, COMMANDS, type CommandDescriptor, type CommandSection } from "../commands/registry";
-import type { LogLevel } from "../core/journal";
+import { cardLink } from "../core/cardViewModel";
+import {
+	filterJournalEntries,
+	formatJournalForCopy,
+	matchesJournalFilter,
+	type JournalFilter,
+	type LogLevel,
+} from "../core/journal";
 import { hasCredentials } from "../settings/types";
 import { renderLogRow } from "./ProgressPanel";
 
@@ -35,6 +42,7 @@ export class SidebarView extends ItemView {
 	private favoritesEl: HTMLElement | null = null;
 	private activeTab: NavSection = "All";
 	private searchQuery = "";
+	private journalFilter: JournalFilter = "all";
 
 	constructor(
 		leaf: WorkspaceLeaf,
@@ -126,6 +134,7 @@ export class SidebarView extends ItemView {
 	 */
 	appendJournalEntry(level: LogLevel, message: string, source?: string): void {
 		if (!this.journalEl) return;
+		if (!matchesJournalFilter(level, this.journalFilter)) return;
 		if (this.journalEmptyEl) {
 			this.journalEmptyEl.remove();
 			this.journalEmptyEl = null;
@@ -245,14 +254,33 @@ export class SidebarView extends ItemView {
 		const mappingsBadge = badgesRow.createSpan({ cls: "tvs-badge tvs-badge--accent" });
 		mappingsBadge.setText(`${mappingsCount} mapping${mappingsCount === 1 ? "" : "s"}`);
 
+		if (typeof this.ctx.lastSyncAt === "number") {
+			const timeStr = new Date(this.ctx.lastSyncAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+			const syncBadge = badgesRow.createSpan({ cls: "tvs-badge tvs-badge--muted" });
+			syncBadge.setText(`Synced ${timeStr}`);
+			setTooltip(syncBadge, `Last successful sync: ${new Date(this.ctx.lastSyncAt).toLocaleString()}`);
+		}
+
 		const conflictsCount = this.ctx.lastRunConflicts ?? 0;
 		if (this.ctx.settings.showConflictIndicator && conflictsCount > 0) {
 			const conflictsBadge = badgesRow.createSpan({
-				cls: "tvs-badge tvs-badge--warn",
-				attr: { "aria-label": `${conflictsCount} unresolved conflict${conflictsCount === 1 ? "" : "s"} from the last sync run` },
+				cls: "tvs-badge tvs-badge--warn tvs-badge--clickable",
+				attr: {
+					role: "button",
+					tabindex: "0",
+					"aria-label": `${conflictsCount} unresolved conflict${conflictsCount === 1 ? "" : "s"} from the last sync run — click to review`,
+				},
 			});
-			setTooltip(conflictsBadge, "Unresolved conflicts from the last sync run — use \"Resolve conflict\" on the affected note(s).");
+			setTooltip(conflictsBadge, "Click to open and resolve the conflicted note(s) from the last sync run.");
 			conflictsBadge.setText(`⚠ ${conflictsCount} conflict${conflictsCount === 1 ? "" : "s"}`);
+			const openConflicts = () => this.runCommandById("review-conflicts");
+			conflictsBadge.addEventListener("click", openConflicts);
+			conflictsBadge.addEventListener("keydown", (e: KeyboardEvent) => {
+				if (e.key === "Enter" || e.key === " ") {
+					e.preventDefault();
+					openConflicts();
+				}
+			});
 		}
 
 		const dryRunRow = card.createDiv({ cls: "tvs-sidebar__dryrun-row" });
@@ -313,7 +341,8 @@ export class SidebarView extends ItemView {
 				text: "Trello",
 			});
 			openTrelloBtn.addEventListener("click", () => {
-				window.open(`https://trello.com/c/${encodeURIComponent(ref.cardId)}`, "_blank", "noopener");
+				const url = cardLink(`https://trello.com/c/${encodeURIComponent(ref.cardId)}`, this.ctx.settings.cardView.openLinksIn);
+				window.open(url, "_blank", "noopener");
 			});
 		} else {
 			const linkBtn = actions.createEl("button", { cls: "tvs-sidebar__mini-btn mod-cta", text: "Link to card" });
@@ -594,7 +623,27 @@ export class SidebarView extends ItemView {
 			text: String(Math.min(this.ctx.journal.length, this.ctx.settings.logMaxRows)),
 		});
 
-		const clearBtn = header.createEl("button", {
+		const headerActions = header.createDiv({ cls: "tvs-sidebar__activity-actions" });
+
+		const copyBtn = headerActions.createEl("button", {
+			cls: "clickable-icon tvs-sidebar__copy-log-btn",
+			attr: { "aria-label": "Copy activity log", title: "Copy log" },
+		});
+		setIcon(copyBtn, "copy");
+		setTooltip(copyBtn, "Copy the visible activity log entries to clipboard.");
+		copyBtn.addEventListener("click", () => {
+			const visible = filterJournalEntries(this.ctx.journal, this.journalFilter);
+			if (visible.length === 0) {
+				new Notice("No activity log entries to copy.");
+				return;
+			}
+			void navigator.clipboard?.writeText(formatJournalForCopy(visible)).then(
+				() => new Notice(`Copied ${visible.length} log line(s) to clipboard.`),
+				() => new Notice("Could not copy activity log to clipboard."),
+			);
+		});
+
+		const clearBtn = headerActions.createEl("button", {
 			cls: "clickable-icon tvs-sidebar__clear-btn",
 			attr: { "aria-label": "Clear activity view", title: "Clear display" },
 		});
@@ -604,19 +653,53 @@ export class SidebarView extends ItemView {
 			void this.clearJournal();
 		});
 
-		this.journalEl = activity.createDiv({ cls: "tvs-sidebar__journal" });
+		const filterRow = activity.createDiv({ cls: "tvs-sidebar__journal-filters" });
+		const filters: Array<{ id: JournalFilter; label: string }> = [
+			{ id: "all", label: "All" },
+			{ id: "issues", label: "Issues" },
+			{ id: "writes", label: "Writes" },
+		];
+		for (const filter of filters) {
+			const btn = filterRow.createEl("button", {
+				cls: `tvs-sidebar__journal-filter-btn ${this.journalFilter === filter.id ? "is-active" : ""}`,
+				text: filter.label,
+				attr: { "aria-pressed": String(this.journalFilter === filter.id) },
+			});
+			btn.addEventListener("click", () => {
+				this.journalFilter = filter.id;
+				filterRow.querySelectorAll(".tvs-sidebar__journal-filter-btn").forEach((el) => {
+					el.removeClass("is-active");
+					el.setAttribute("aria-pressed", "false");
+				});
+				btn.addClass("is-active");
+				btn.setAttribute("aria-pressed", "true");
+				this.renderJournalRows();
+			});
+		}
 
-		if (this.ctx.journal.length === 0) {
+		this.journalEl = activity.createDiv({ cls: "tvs-sidebar__journal" });
+		this.renderJournalRows();
+	}
+
+	private renderJournalRows(): void {
+		if (!this.journalEl) return;
+		this.journalEl.empty();
+		const entries = filterJournalEntries(this.ctx.journal, this.journalFilter);
+		if (entries.length === 0) {
 			this.journalEmptyEl = this.journalEl.createDiv({
 				cls: "tvs-sidebar__journal-empty",
-				text: "No recent activity. Run an action to see output here.",
+				text:
+					this.ctx.journal.length === 0
+						? "No recent activity. Run an action to see output here."
+						: "No entries match this filter.",
 			});
 		} else {
 			this.journalEmptyEl = null;
-			for (const entry of this.ctx.journal) {
+			for (const entry of entries) {
 				renderLogRow(this.journalEl, entry.level, entry.message, this.ctx.settings.logMaxRows, entry.source);
 			}
 		}
+		this.updateJournalBadge();
 	}
 
 	private renderNotReady(root: HTMLElement): void {

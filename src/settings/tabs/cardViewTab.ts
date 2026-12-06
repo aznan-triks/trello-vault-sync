@@ -259,6 +259,18 @@ export function renderCardViewTab(host: SettingsTabHost, root: HTMLElement): voi
 		),
 		"cardView.pullAfterEdit",
 	);
+	host.track(
+		host.numberField(
+			holder,
+			"Quick due-date preset hour (0-23)",
+			'Local hour used by the "Today", "Tomorrow", and "+1 week" buttons in the due-date editor.',
+			() => v.quickDueHour,
+			(x) => (v.quickDueHour = Math.round(x)),
+			0,
+			23,
+		),
+		"cardView.quickDueHour",
+	);
 	host.groupHint(root, holder);
 	root.createEl("p", {
 		cls: "setting-item-description",

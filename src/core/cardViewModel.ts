@@ -112,9 +112,12 @@ export interface CardViewSettings {
 	dateFormat: string;
 	/** A due date closer than this many hours is "soon". */
 	dueSoonHours: number;
+	/** Local hour of day (0-23) used by the quick due-date preset buttons (Today, Tomorrow, +1 week). */
+	quickDueHour: number;
 }
 
 export const COMMENTS_LIMIT_CEILING = 1000;
+export const DEFAULT_QUICK_DUE_HOUR = 18;
 
 export const DEFAULT_CARD_VIEW_SETTINGS: CardViewSettings = {
 	enabled: true,
@@ -139,6 +142,7 @@ export const DEFAULT_CARD_VIEW_SETTINGS: CardViewSettings = {
 	showEmptySections: false,
 	dateFormat: "",
 	dueSoonHours: 24,
+	quickDueHour: DEFAULT_QUICK_DUE_HOUR,
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -197,6 +201,7 @@ export function normalizeCardViewSettings(raw: unknown): CardViewSettings {
 		showEmptySections: input.showEmptySections === true,
 		dateFormat: typeof input.dateFormat === "string" ? input.dateFormat : d.dateFormat,
 		dueSoonHours: number(input.dueSoonHours, d.dueSoonHours, 0),
+		quickDueHour: Math.round(number(input.quickDueHour, d.quickDueHour, 0, 23)),
 	};
 }
 
@@ -258,6 +263,16 @@ export function dueToInputValue(due: string | null | undefined): string {
 export function inputValueToDue(value: string): string | null {
 	const at = value === "" ? null : new Date(value);
 	return at && !Number.isNaN(at.getTime()) ? at.toISOString() : null;
+}
+
+export type QuickDuePreset = "today" | "tomorrow" | "next-week";
+
+/** Computes a local `datetime-local` input value for a quick due-date preset at `hour`:00 local time. */
+export function duePresetInputValue(preset: QuickDuePreset, now: Date = new Date(), hour = DEFAULT_QUICK_DUE_HOUR): string {
+	const days = preset === "today" ? 0 : preset === "tomorrow" ? 1 : 7;
+	const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, Math.min(23, Math.max(0, Math.round(hour))), 0, 0, 0);
+	const p = (n: number) => String(n).padStart(2, "0");
+	return `${target.getFullYear()}-${p(target.getMonth() + 1)}-${p(target.getDate())}T${p(target.getHours())}:${p(target.getMinutes())}`;
 }
 
 /** A card's url, as a Trello desktop-app link (`trello://`) when asked for. */

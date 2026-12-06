@@ -26,13 +26,14 @@ vi.mock("obsidian", () => ({
 }));
 
 import { Notice } from "obsidian";
-import { createFromAuditReport } from "../src/commands/auditReportCreateCommand";
+import { createFromAuditReport, linkMatchesFromAuditReport } from "../src/commands/auditReportCreateCommand";
 import type { CommandContext } from "../src/commands/context";
 import { buildLinkReport } from "../src/core/auditReport";
 import { DEFAULT_SETTINGS, type TrelloVaultSyncSettings } from "../src/settings/types";
 import { TrelloClient } from "../src/trello/client";
 import { AuditReportGroupPickerModal, type AuditReportGroupChoice } from "../src/ui/AuditReportGroupPickerModal";
 import { ConfirmModal } from "../src/ui/ConfirmModal";
+import { MultiSelectPickerModal } from "../src/ui/MultiSelectPickerModal";
 import { card, FakeVault, recordingReporter, routedTransport, FATE_OPTIONS } from "./fakes";
 
 const REPORT_PATH = "Reports/Links.md";
@@ -266,5 +267,52 @@ describe("createFromAuditReport", () => {
 		await flush();
 		expect(vault.exists("Projects/Card One.md")).toBe(false);
 		expect(cardPosts()).toHaveLength(0);
+	});
+
+	test("auto-checks processed items in the link report when auditReportAutoCheck is enabled", async () => {
+		const captured = capturePicker();
+		const { ctx, vault } = setup({ auditReportAutoCheck: true });
+		await createFromAuditReport(ctx);
+		pick(captured, "All groups");
+		await flush();
+		await flush();
+
+		const updatedReport = vault.contentOf(REPORT_PATH);
+		expect(updatedReport).toContain("- [x] [Card One](https://trello.com/c/c1)");
+		expect(updatedReport).toContain("- [x] [Card Three](https://trello.com/c/c3)");
+		expect(updatedReport).toContain("- [x] [[Ideas/free.md|free]]");
+	});
+
+	test("linkMatchesFromAuditReport pairs matching orphan cards and unlinked notes and links them", async () => {
+		let capturedItems: unknown[] | undefined;
+		let capturedOnConfirm: ((selected: unknown[]) => void) | undefined;
+		vi.spyOn(MultiSelectPickerModal.prototype, "open").mockImplementation(function (this: MultiSelectPickerModal<unknown>) {
+			const self = this as unknown as { items: unknown[]; onConfirm: (selected: unknown[]) => void };
+			capturedItems = self.items;
+			capturedOnConfirm = self.onConfirm;
+		});
+
+		const matchReport = buildLinkReport({
+			scope: "",
+			timestamp: "t",
+			listNames: new Map([["l1", "To do"]]),
+			orphanCards: [{ id: "c1", name: "Card One", url: "https://trello.com/c/c1", idList: "l1" }],
+			phantomNotes: [],
+			unlinkedNotes: [{ path: "Ideas/Card One.md", basename: "Card One", folder: "Ideas", cardId: null }],
+			checked: new Set(),
+		});
+		const { ctx, vault } = setup({ manualLinkCardWins: false, auditReportAutoCheck: true }, matchReport);
+		await vault.create("Ideas/Card One.md", "local body");
+
+		await linkMatchesFromAuditReport(ctx);
+		expect(capturedItems).toHaveLength(1);
+		capturedOnConfirm!(capturedItems!);
+		await flush();
+		await flush();
+
+		const linkedNote = vault.noteAt("Ideas/Card One.md");
+		expect(linkedNote && vault.getCardRef(linkedNote)?.cardId).toBe("c1");
+		expect(vault.contentOf(REPORT_PATH)).toContain("- [x] [Card One](https://trello.com/c/c1)");
+		expect(vault.contentOf(REPORT_PATH)).toContain("- [x] [[Ideas/Card One.md|Card One]]");
 	});
 });

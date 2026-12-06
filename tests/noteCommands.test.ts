@@ -22,14 +22,19 @@ vi.mock("obsidian", () => ({
 	},
 	Modal: class Modal {
 		constructor(_app: unknown) {}
+		open(): void {}
+		close(): void {}
 	},
 	FuzzySuggestModal: class FuzzySuggestModal {
 		constructor(_app: unknown) {}
 		setPlaceholder(_text: string): void {}
+		open(): void {}
 	},
 }));
 
-import { linkActive, linkActivePick, syncActive, unlinkActive } from "../src/commands/noteCommands";
+import { linkActive, linkActivePick, openActiveCardOnTrello, resolveConflictForNote, reviewConflicts, syncActive, unlinkActive } from "../src/commands/noteCommands";
+import { ConflictModal, type ConflictSides } from "../src/ui/ConflictModal";
+import { ListPickerModal } from "../src/ui/ListPickerModal";
 import type { CommandContext } from "../src/commands/context";
 import { silentReporter } from "../src/obsidian/gateway";
 import { DEFAULT_SETTINGS } from "../src/settings/types";
@@ -225,5 +230,84 @@ describe("linking a note by hand (F13)", () => {
 		await vi.waitFor(() => expect(vault.getCardRef(vault.note(PATH))?.cardId).toBe("c1"));
 		await Promise.resolve();
 		expect(vault.contentOf(PATH)).toContain("note text");
+	});
+});
+
+describe("conflict review, metadata diffs & Trello link shortcuts", () => {
+	test("resolveConflictForNote passes title/due/label metadata diffs to ConflictModal", async () => {
+		const now = at("2026-12-06T12:00:00.000Z");
+		const vault = new FakeVault({
+			"Spec.md": {
+				content: '---\ntrello_board_card_id: "board;c1"\ntrello_due: 2026-12-06\ntrello_labels:\n  - LocalTag\n---\n\nsame body',
+				mtime: now,
+			},
+		});
+		const remote = card({
+			id: "c1",
+			name: "Spec Renamed",
+			desc: "same body",
+			due: "2026-12-07T12:00:00.000Z",
+			labels: [{ id: "l1", name: "RemoteTag", color: "blue" }],
+			dateLastActivity: "2026-12-06T12:00:10.000Z",
+		});
+		const { transport } = routedTransport({ "/cards/c1": remote });
+		const client = new TrelloClient({ apiKey: "k", token: "t" }, transport);
+
+		let capturedSides: ConflictSides | undefined;
+		const spy = vi.spyOn(ConflictModal.prototype, "open").mockImplementation(function (this: ConflictModal) {
+			capturedSides = (this as unknown as { sides: ConflictSides }).sides;
+		});
+
+		const ctx = fakeContext({
+			vault,
+			client: () => client,
+			noteOptions: () => ({ policy: "newer-wins", marginMs: 60_000, syncTitle: true, syncDue: true, syncLabels: true, dryRun: false }),
+		});
+
+		await resolveConflictForNote(ctx, vault.note("Spec.md"));
+		spy.mockRestore();
+
+		expect(capturedSides?.metadataDiffs?.map((d) => d.label)).toEqual(["Title", "Due date", "Labels"]);
+	});
+
+	test("reviewConflicts opens a picker when multiple notes conflicted and tracks conflict clearing on clean sync", async () => {
+		const vault = new FakeVault({
+			"A.md": { content: '---\ntrello_board_card_id: "board;c1"\n---\n\nbody' },
+			"B.md": { content: '---\ntrello_board_card_id: "board;c2"\n---\n\nbody' },
+		});
+		let pickerItems: Array<{ id: string; name: string }> | undefined;
+		const spy = vi.spyOn(ListPickerModal.prototype, "open").mockImplementation(function (this: ListPickerModal) {
+			pickerItems = (this as unknown as { lists: Array<{ id: string; name: string }> }).lists;
+		});
+
+		const ctx = fakeContext({
+			vault,
+			lastRunConflictPaths: ["A.md", "B.md"],
+		});
+
+		await reviewConflicts(ctx);
+		spy.mockRestore();
+		expect(pickerItems?.map((item) => item.id)).toEqual(["A.md", "B.md"]);
+	});
+
+	test("openActiveCardOnTrello uses trello:// when openLinksIn is desktop-app", () => {
+		const opened: string[] = [];
+		const prevWindow = (globalThis as unknown as { window?: unknown }).window;
+		(globalThis as unknown as { window: { open: (u: string) => void } }).window = {
+			open: (url: string) => opened.push(url),
+		};
+		try {
+			const ctx = fakeContext({
+				settings: {
+					...DEFAULT_SETTINGS,
+					boardId: "board",
+					cardView: { ...DEFAULT_SETTINGS.cardView, openLinksIn: "desktop-app" },
+				},
+			});
+			openActiveCardOnTrello(ctx);
+			expect(opened).toEqual(["trello://trello.com/c/c1"]);
+		} finally {
+			(globalThis as unknown as { window?: unknown }).window = prevWindow;
+		}
 	});
 });

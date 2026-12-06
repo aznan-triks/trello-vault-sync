@@ -6,6 +6,7 @@ import * as syncCommands from "./commands/syncCommands";
 import { createCardFromActiveNote } from "./commands/createCardCommand";
 import { decideAutoSync, type AutoSyncEvent } from "./core/autoSyncSchedule";
 import { registeredBoards } from "./core/boardResolve";
+import { cardLink } from "./core/cardViewModel";
 import { ConcurrencyGate } from "./core/concurrencyGate";
 import { excludeFolders, notesInFolder } from "./core/fileName";
 import { errorMessage } from "./core/errorMessage";
@@ -49,6 +50,8 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 	history: SyncRun[] = [];
 	/** Conflicts counted in the most recent sync run — in-memory only, see `CommandContext.lastRunConflicts`. */
 	lastRunConflicts: number | null = null;
+	/** Vault paths of notes that conflicted in recent sync runs — feeds the clickable conflict badge and "Review unresolved conflicts". */
+	lastRunConflictPaths: string[] = [];
 	/** Shared by every operation running at the same time — two that reach the same card take turns. Handed to the engines through `noteOptions()`. */
 	readonly guard = new OperationGuard();
 	/** Caps how many operations run together (setting `maxConcurrentOperations`); the next one waits for a slot. */
@@ -56,7 +59,7 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 	/** Titles of the operations running or waiting for a slot — launching one that is already there is refused, not stacked. */
 	private readonly pendingTitles = new Set<string>();
 	/** Epoch ms of the last successful sync (manual or auto) — persisted in data.json, so the auto-sync timer survives a restart and a manual sync resets it. */
-	private lastSyncAt: number | null = null;
+	lastSyncAt: number | null = null;
 	private autoSyncPoll: number | null = null;
 	private autoSyncPollSeconds = 0;
 	/** See `PersistedData`: how a deleted note is told from a new card. Public so the settings tab can list and clear the ignored cards. */
@@ -187,8 +190,30 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 		return new Set(Object.keys(this.ignoredCards));
 	}
 
-	setLastRunConflicts(count: number): void {
+	setLastRunConflicts(count: number, paths?: readonly string[]): void {
 		this.lastRunConflicts = count;
+		if (paths !== undefined) {
+			this.lastRunConflictPaths = [...new Set(paths)];
+		} else if (count === 0) {
+			this.lastRunConflictPaths = [];
+		}
+		this.refreshSidebarViews();
+		this.updateStatusBar();
+	}
+
+	addConflictPath(path: string): void {
+		if (!this.lastRunConflictPaths.includes(path)) {
+			this.lastRunConflictPaths = [...this.lastRunConflictPaths, path];
+		}
+		this.lastRunConflicts = Math.max(this.lastRunConflicts ?? 0, this.lastRunConflictPaths.length);
+		this.refreshSidebarViews();
+		this.updateStatusBar();
+	}
+
+	clearConflictPath(path: string): void {
+		if (!this.lastRunConflictPaths.includes(path)) return;
+		this.lastRunConflictPaths = this.lastRunConflictPaths.filter((entry) => entry !== path);
+		this.lastRunConflicts = this.lastRunConflictPaths.length;
 		this.refreshSidebarViews();
 		this.updateStatusBar();
 	}
@@ -675,7 +700,20 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 						.setTitle("Trello: Open card on Trello")
 						.setIcon("external-link")
 						.onClick(() => {
-							window.open(`https://trello.com/c/${encodeURIComponent(ref.cardId)}`, "_blank", "noopener");
+							const url = cardLink(`https://trello.com/c/${encodeURIComponent(ref.cardId)}`, this.settings.cardView.openLinksIn);
+							window.open(url, "_blank", "noopener");
+						}),
+				);
+				menu.addItem((item) =>
+					item
+						.setTitle("Trello: Copy card URL")
+						.setIcon("copy")
+						.onClick(() => {
+							const url = `https://trello.com/c/${encodeURIComponent(ref.cardId)}`;
+							void navigator.clipboard?.writeText(url).then(
+								() => new Notice("Trello card URL copied to clipboard."),
+								() => new Notice("Could not copy Trello card URL to clipboard."),
+							);
 						}),
 				);
 				if (this.settings.cardView.enabled) {
@@ -725,8 +763,17 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 		this.statusBarEl = this.addStatusBarItem();
 		this.statusBarEl.addClass("tvs-status-bar");
 		this.statusBarEl.addEventListener("click", () => {
-			if (!hasCredentials(this.settings)) this.openOnboarding();
-			else void this.activateSidebarView();
+			if (!hasCredentials(this.settings)) {
+				this.openOnboarding();
+			} else if (
+				this.settings.showConflictIndicator &&
+				(this.lastRunConflicts ?? 0) > 0 &&
+				this.lastRunConflictPaths.length > 0
+			) {
+				void noteCommands.reviewConflicts(this);
+			} else {
+				void this.activateSidebarView();
+			}
 		});
 		this.updateStatusBar();
 	}
@@ -760,7 +807,12 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 		const conflicts = this.lastRunConflicts ?? 0;
 		if (this.settings.showConflictIndicator && conflicts > 0) {
 			el.setText(`Trello: ⚠ ${conflicts} conflict${conflicts === 1 ? "" : "s"}`);
-			el.setAttribute("aria-label", "Unresolved Trello sync conflicts — click to open sidebar");
+			el.setAttribute(
+				"aria-label",
+				this.lastRunConflictPaths.length > 0
+					? "Unresolved Trello sync conflicts — click to review"
+					: "Unresolved Trello sync conflicts — click to open sidebar",
+			);
 			el.addClass("is-warn");
 			return;
 		}
@@ -866,8 +918,8 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 		this.pruneOrphanSyncBases();
 		if (this.autoSyncPaused) {
 			this.autoSyncPaused = false;
-			this.refreshSidebarViews();
 		}
+		this.refreshSidebarViews();
 		this.updateStatusBar();
 	}
 

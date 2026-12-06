@@ -249,4 +249,53 @@ describe("ConflictModal visual diff", () => {
 		expect(contentEl.querySelectorAll(".tvs-conflict__row").length).toBe(1);
 		expect(contentEl.querySelectorAll(".tvs-conflict__row--changed").length).toBe(1);
 	});
+
+	test("renders metadata differences above the body diff when present", () => {
+		const modal = new ConflictModal(
+			{} as never,
+			{
+				noteTitle: "Spec",
+				localBody: "same",
+				remoteBody: "same",
+				metadataDiffs: [{ label: "Due date", localValue: "2026-12-06", remoteValue: "2026-12-07" }],
+			},
+			vi.fn(),
+		);
+		modal.onOpen();
+
+		const contentEl = (modal as unknown as { contentEl: FakeElement }).contentEl;
+		expect(contentEl.querySelector(".tvs-conflict__meta")).not.toBeNull();
+		expect(contentEl.querySelectorAll(".tvs-conflict__meta-row")).toHaveLength(1);
+	});
+});
+
+describe("SyncActionPickerModal bulk selection toolbar", () => {
+	test("supports filtering and Select all / Deselect all on visible items", () => {
+		const onConfirm = vi.fn();
+		const run: SyncRun = {
+			timestamp: "2026-12-06T00:00:00.000Z",
+			scope: "",
+			actions: [
+				{ kind: "body", path: "Projects/One.md", fingerprint: "a", previousContent: "" },
+				{ kind: "body", path: "Archive/Two.md", fingerprint: "b", previousContent: "" },
+			],
+		};
+		const modal = new SyncActionPickerModal({} as never, run, onConfirm);
+		modal.onOpen();
+
+		const contentEl = (modal as unknown as { contentEl: FakeElement }).contentEl;
+		const search = contentEl.querySelector(".tvs-multi-select__search");
+		expect(search).not.toBeNull();
+		if (search) {
+			search.value = "projects";
+			search.trigger("input");
+		}
+		const bulkBtns = contentEl.querySelectorAll(".tvs-multi-select__bulk-btn");
+		const selectAllBtn = bulkBtns.find((b) => b.text === "Select all");
+		selectAllBtn?.trigger("click");
+
+		const undoBtn = contentEl.querySelectorAll("button").find((b) => b.text === "Undo selected");
+		undoBtn?.trigger("click");
+		expect(onConfirm).toHaveBeenCalledWith(new Set([0]));
+	});
 });

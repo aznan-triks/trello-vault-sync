@@ -1,10 +1,18 @@
 import { Modal, type App } from "obsidian";
 import { computeSideBySideDiff, type SideBySideRow } from "../core/lineDiff";
 
+export interface ConflictMetadataDiff {
+	label: string;
+	localValue: string;
+	remoteValue: string;
+}
+
 export interface ConflictSides {
 	noteTitle: string;
 	localBody: string;
 	remoteBody: string;
+	/** Optional differing metadata fields (title, due date, labels) shown above the body diff. */
+	metadataDiffs?: readonly ConflictMetadataDiff[];
 }
 
 /**
@@ -34,6 +42,18 @@ export class ConflictModal extends Modal {
 		});
 
 		const diff = computeSideBySideDiff(this.sides.localBody, this.sides.remoteBody);
+
+		const metaDiffs = this.sides.metadataDiffs ?? [];
+		if (metaDiffs.length > 0) {
+			const metaBox = contentEl.createDiv({ cls: "tvs-conflict__meta" });
+			metaBox.createDiv({ cls: "tvs-conflict__meta-title", text: "Metadata differences" });
+			for (const entry of metaDiffs) {
+				const row = metaBox.createDiv({ cls: "tvs-conflict__meta-row" });
+				row.createSpan({ cls: "tvs-conflict__meta-label", text: entry.label });
+				row.createSpan({ cls: "tvs-conflict__meta-val tvs-conflict__meta-val--local", text: entry.localValue || "(empty)" });
+				row.createSpan({ cls: "tvs-conflict__meta-val tvs-conflict__meta-val--remote", text: entry.remoteValue || "(empty)" });
+			}
+		}
 
 		const toolbar = contentEl.createDiv({ cls: "tvs-conflict__toolbar" });
 		const summary = toolbar.createDiv({ cls: "tvs-conflict__summary" });

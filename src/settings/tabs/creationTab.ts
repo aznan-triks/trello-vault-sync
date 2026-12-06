@@ -242,4 +242,19 @@ export function renderCreationTab(host: SettingsTabHost, root: HTMLElement): voi
 			),
 		"auditReportApplyCreationScopes",
 	);
+
+	host.track(
+		new Setting(root)
+			.setName("Auto-check processed items in the link report")
+			.setDesc(
+				'On by default — automatically ticks [x] in the link report note for every item created or linked by "Create from the link report" and "Link matching cards and notes from the link report".',
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(host.plugin.settings.auditReportAutoCheck).onChange((value) => {
+					host.plugin.settings.auditReportAutoCheck = value;
+					void host.save();
+				}),
+			),
+		"auditReportAutoCheck",
+	);
 }

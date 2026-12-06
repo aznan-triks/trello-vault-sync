@@ -1,6 +1,6 @@
 {
 	"name": "trello-vault-sync",
-	"version": "1.26.1",
+	"version": "1.27.0",
 	"description": "Two-way sync between your notes and Trello cards: card side panel, folder mapping, link audits and undoable runs.",
 	"main": "main.js",
 	"type": "module",

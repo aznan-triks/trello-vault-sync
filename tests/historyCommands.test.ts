@@ -7,6 +7,11 @@ vi.mock("obsidian", () => ({
 	Notice: class Notice {
 		constructor(_message?: string) {}
 	},
+	FuzzySuggestModal: class FuzzySuggestModal {
+		constructor(_app: unknown) {}
+		setPlaceholder(_text: string): void {}
+		open(): void {}
+	},
 }));
 
 // `SyncRunPickerModal`/`SyncActionPickerModal` are real UI classes (they extend
@@ -71,7 +76,7 @@ vi.mock("../src/ui/SyncActionPickerModal", () => ({
 	},
 }));
 
-import { undoLastSyncRun, undoLastSyncForActiveNote, undoSyncRunPicked } from "../src/commands/historyCommands";
+import { undoLastSyncRun, undoLastSyncForActiveNote, undoLastSyncForFolder, undoSyncRunPicked } from "../src/commands/historyCommands";
 import type { CommandContext } from "../src/commands/context";
 import { fingerprint, type SyncAction, type SyncRun } from "../src/core/syncHistory";
 import { silentReporter } from "../src/obsidian/gateway";
@@ -418,5 +423,70 @@ describe("undo forgets the sync bases of what it reverted", () => {
 		}));
 
 		expect([...bases]).toEqual(["cb", "cc"]);
+	});
+});
+
+describe("undoLastSyncForFolder", () => {
+	test("reverts immediately when the last sync touched only one folder (confirmUndo off)", async () => {
+		const vault = new FakeVault({ "Projects/a.md": { content: "original" } });
+		const actions: SyncAction[] = [];
+		const wrapped = wrapWithHistoryRecorder(vault, (a) => actions.push(a));
+		await wrapped.write(vault.note("Projects/a.md"), "synced");
+
+		const run: SyncRun = { timestamp: "t", scope: "Projects", actions };
+		let historyAfter: readonly SyncRun[] | undefined;
+
+		await undoLastSyncForFolder(
+			fakeContext({
+				vault,
+				history: [run],
+				setHistory: async (next) => {
+					historyAfter = next;
+				},
+			}),
+		);
+
+		await vi.waitFor(() => expect(historyAfter).toBeDefined());
+		expect(vault.contentOf("Projects/a.md")).toBe("original");
+		expect(historyAfter).toEqual([]);
+	});
+
+	test("opens ListPickerModal when multiple folders were touched and reverts only the chosen folder", async () => {
+		const vault = new FakeVault({
+			"Projects/a.md": { content: "a-orig" },
+			"Notes/b.md": { content: "b-orig" },
+		});
+		const actions: SyncAction[] = [];
+		const wrapped = wrapWithHistoryRecorder(vault, (a) => actions.push(a));
+		await wrapped.write(vault.note("Projects/a.md"), "a-synced");
+		await wrapped.write(vault.note("Notes/b.md"), "b-synced");
+
+		const { ListPickerModal } = await import("../src/ui/ListPickerModal");
+		let pickedCb: ((item: { id: string; name: string }) => void) | undefined;
+		const spy = vi.spyOn(ListPickerModal.prototype, "open").mockImplementation(function (this: InstanceType<typeof ListPickerModal>) {
+			pickedCb = (this as unknown as { onPick: (item: { id: string; name: string }) => void }).onPick;
+		});
+
+		const run: SyncRun = { timestamp: "t", scope: "", actions };
+		let historyAfter: readonly SyncRun[] | undefined;
+
+		await undoLastSyncForFolder(
+			fakeContext({
+				vault,
+				history: [run],
+				setHistory: async (next) => {
+					historyAfter = next;
+				},
+			}),
+		);
+		spy.mockRestore();
+
+		expect(pickedCb).toBeDefined();
+		pickedCb!({ id: "Projects", name: "Projects — 1 action(s)" });
+		await vi.waitFor(() => expect(historyAfter).toBeDefined());
+
+		expect(vault.contentOf("Projects/a.md")).toBe("a-orig");
+		expect(vault.contentOf("Notes/b.md")).toBe("b-synced");
+		expect(historyAfter).toEqual([{ ...run, actions: [actions[1]] }]);
 	});
 });

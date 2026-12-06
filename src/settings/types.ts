@@ -295,6 +295,10 @@ export interface TrelloVaultSyncSettings {
 	auditReportCreateCards: boolean;
 	/** On by default — the link audit report lists only the orphan cards / unlinked notes allowed by `orphanCardScope` / `phantomNoteScope`, so its counts match the creation pickers. */
 	auditReportApplyCreationScopes: boolean;
+	/** On by default — automatically ticks `[x]` in the link report note for every item successfully created or linked from the report. */
+	auditReportAutoCheck: boolean;
+	/** On by default — when checking or fixing misplaced notes, a note living in a subfolder of its card's mapped folder is treated as well-placed. */
+	locationAllowSubfolders: boolean;
 
 	/** Off by default — an unsolicited sync writes to the vault. */
 	autoSyncEnabled: boolean;
@@ -467,6 +471,8 @@ export const DEFAULT_SETTINGS: TrelloVaultSyncSettings = {
 	auditReportCreateNotes: true,
 	auditReportCreateCards: true,
 	auditReportApplyCreationScopes: true,
+	auditReportAutoCheck: true,
+	locationAllowSubfolders: true,
 	autoSyncEnabled: false,
 	autoSyncShowPanel: false,
 	autoSyncPauseAfterFailures: 3,
@@ -835,6 +841,8 @@ export function normalizeSettings(raw: unknown): TrelloVaultSyncSettings {
 		auditReportCreateNotes: input.auditReportCreateNotes !== false,
 		auditReportCreateCards: input.auditReportCreateCards !== false,
 		auditReportApplyCreationScopes: input.auditReportApplyCreationScopes !== false,
+		auditReportAutoCheck: input.auditReportAutoCheck !== false,
+		locationAllowSubfolders: input.locationAllowSubfolders !== false,
 		autoSyncIntervalMinutes: safeNonNegativeNumber(
 			input.autoSyncIntervalMinutes,
 			DEFAULT_SETTINGS.autoSyncIntervalMinutes,

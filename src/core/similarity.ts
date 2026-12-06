@@ -49,6 +49,16 @@ export interface Match<T> {
 	score: number;
 }
 
+/** Similarity score with whole-word containment boost — shared by single-note linking and report pair matching. */
+export function scoreTitleMatch(query: string, candidate: string, containmentScore = DEFAULT_CONTAINMENT_SCORE): number {
+	const needle = query.trim().toLowerCase();
+	const name = candidate.trim().toLowerCase();
+	let score = similarity(needle, name);
+	const contained = name !== "" && (containsWholeWord(needle, name) || containsWholeWord(name, needle));
+	if (contained) score = Math.max(score, containmentScore);
+	return score;
+}
+
 /** Closest candidate at or above `threshold`, or `null`. A name that appears whole inside the other scores at least `containmentScore`. */
 export function bestMatch<T>(
 	query: string,
@@ -57,14 +67,10 @@ export function bestMatch<T>(
 	threshold: number,
 	containmentScore = DEFAULT_CONTAINMENT_SCORE,
 ): Match<T> | null {
-	const needle = query.trim().toLowerCase();
 	let best: Match<T> | null = null;
 
 	for (const item of candidates) {
-		const name = label(item).trim().toLowerCase();
-		let score = similarity(needle, name);
-		const contained = name !== "" && (containsWholeWord(needle, name) || containsWholeWord(name, needle));
-		if (contained) score = Math.max(score, containmentScore);
+		const score = scoreTitleMatch(query, label(item), containmentScore);
 		if (!best || score > best.score) best = { item, score };
 	}
 

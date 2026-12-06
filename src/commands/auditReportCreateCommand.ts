@@ -4,23 +4,30 @@ import { confirmIfEnabled } from "./confirmAction";
 import type { CommandContext } from "./context";
 import { batchCreateCardsFromNotesAction } from "./createCardCommand";
 import { batchCreateNotesFromCardsAction, folderCandidates } from "./createNoteCommand";
+import { withHistoryRecording } from "./syncHistoryHelper";
 import {
+	checkReportKeys,
 	matchReportKeys,
+	matchReportOrphansAndNotes,
 	parseLinkReportGroups,
 	selectUncheckedKeys,
 	type ReportGroup,
 	type ReportGroupSelection,
 } from "../core/auditReportSelection";
+import { errorMessage } from "../core/errorMessage";
 import { resolveOrphanCardDestination } from "../core/orphanCardDestination";
 import { resolvePhantomCardDestination, type PhantomCandidate } from "../core/phantomCardDestination";
 import { buildCardIndex } from "../features/attachmentSync";
 import { fetchBoardIndexes } from "../features/boardIndex";
 import { unlinkedCards } from "../features/createNoteFromCard";
+import { linkNoteToCard } from "../features/linkNote";
+import { syncNote } from "../features/syncNote";
 import type { NoteHandle } from "../obsidian/gateway";
 import type { TrelloCard } from "../trello/client";
 import { AuditReportGroupPickerModal, type AuditReportGroupChoice } from "../ui/AuditReportGroupPickerModal";
 import { FolderPickerModal } from "../ui/FolderPickerModal";
 import { ListPickerModal } from "../ui/ListPickerModal";
+import { MultiSelectPickerModal } from "../ui/MultiSelectPickerModal";
 
 interface ResolvedSelection {
 	cards: TrelloCard[];
@@ -103,6 +110,18 @@ async function resolveAgainstLiveData(
 	return resolved;
 }
 
+/** Ticks `[x]` in the link report note for every processed card URL / note path when `auditReportAutoCheck` is on. */
+async function autoCheckProcessedReportKeys(ctx: CommandContext, keys: ReadonlySet<string>): Promise<number> {
+	if (ctx.settings.dryRun || !ctx.settings.auditReportAutoCheck || keys.size === 0) return 0;
+	const { reportPath, reportLabels } = ctx.auditOptions("links");
+	const reportNote = reportPath.trim() === "" ? null : ctx.vault.noteAt(reportPath);
+	if (!reportNote) return 0;
+	const current = await ctx.vault.read(reportNote);
+	const { markdown, checkedCount } = checkReportKeys(current, keys, reportLabels);
+	if (checkedCount > 0) await ctx.vault.write(reportNote, markdown);
+	return checkedCount;
+}
+
 /** Runs both batches one after the other (one sync at a time) — the notes batch first, then the cards batch. */
 async function createBoth(
 	ctx: CommandContext,
@@ -115,6 +134,21 @@ async function createBoth(
 	// A cancelled (or refused) notes batch stops here — Cancel means stop everything, not skip to the cards batch.
 	if (resolved.cards.length > 0 && !(await batchCreateNotesFromCardsAction(ctx, resolved.cards, promptedFolder))) return;
 	if (resolved.notes.length > 0) await batchCreateCardsFromNotesAction(ctx, resolved.notes, listId, listName, boardId);
+
+	if (!ctx.settings.dryRun && ctx.settings.auditReportAutoCheck) {
+		const processed = new Set<string>();
+		if (resolved.cards.length > 0) {
+			const linkedIds = new Set(buildCardIndex(ctx.vault, ctx.vault.listNotes("")).keys());
+			for (const card of resolved.cards) {
+				if (linkedIds.has(card.id)) processed.add(card.url);
+			}
+		}
+		for (const candidate of resolved.notes) {
+			const live = ctx.vault.noteAt(candidate.note.path);
+			if (live && ctx.vault.getCardRef(live)) processed.add(candidate.note.path);
+		}
+		await autoCheckProcessedReportKeys(ctx, processed);
+	}
 }
 
 /** Asks for a fallback folder / list only when some item has no configured destination — same rule as the individual pickers. */
@@ -216,4 +250,102 @@ export async function createFromAuditReport(ctx: CommandContext, direction: Audi
 	new AuditReportGroupPickerModal(ctx.app, groupChoices(usable, direction), (choice) => {
 		void createFromSelection(ctx, usable, choice.selection);
 	}).open();
+}
+
+/**
+ * Finds unchecked orphan cards and unlinked notes in the link report that share
+ * a similar title, lets the user pick which pairs to link, and links them instead
+ * of creating duplicate notes or cards.
+ */
+export async function linkMatchesFromAuditReport(ctx: CommandContext): Promise<void> {
+	if (!ctx.ready(true)) return;
+
+	const { reportPath, reportLabels } = ctx.auditOptions("links");
+	const reportNote = reportPath.trim() === "" ? null : ctx.vault.noteAt(reportPath);
+	const groups = reportNote ? parseLinkReportGroups(await ctx.vault.read(reportNote), reportLabels) : null;
+	if (!groups) {
+		new Notice(
+			`No link report found${reportPath.trim() ? ` in ${reportPath}` : ""}. Run "Report unlinked cards and notes" first.`,
+		);
+		return;
+	}
+
+	const resolved = await resolveAgainstLiveData(ctx, groups, "all");
+	if (!resolved) return;
+
+	const pairs = matchReportOrphansAndNotes(
+		resolved.cards,
+		resolved.notes.map((candidate) => candidate.note),
+		(card) => card.name,
+		(note) => note.basename,
+		ctx.settings.similarityThreshold,
+		ctx.settings.nameContainmentScore,
+	);
+	if (pairs.length === 0) {
+		new Notice("No matching orphan card / unlinked note pairs found in the link report.");
+		return;
+	}
+
+	new MultiSelectPickerModal(
+		ctx.app,
+		"Link matching cards and notes",
+		pairs,
+		(pair) =>
+			`"${pair.note.basename}" ↔ "${pair.card.name}" (${Math.round(pair.score * 100)}%) — ${pair.note.folder || "root"}`,
+		"Link selected",
+		(chosen) => {
+			if (chosen.length === 0) return;
+			void ctx.run("Link matches from link report", async (reporter, signal) => {
+				return withHistoryRecording(ctx, "", async (vault, onTrelloWrite) => {
+					reporter.setTotal(chosen.length);
+					let linked = 0;
+					let errors = 0;
+					const processedKeys = new Set<string>();
+
+					for (const pair of chosen) {
+						if (signal?.aborted) break;
+						reporter.step(pair.note.basename);
+						if (ctx.settings.dryRun) {
+							linked++;
+							reporter.log("adopt", `${pair.note.basename} ↔ ${pair.card.name}`);
+							continue;
+						}
+						try {
+							const liveNote = vault.noteAt(pair.note.path);
+							if (!liveNote) {
+								reporter.log("skip", `${pair.note.path} — note no longer exists`);
+								continue;
+							}
+							await linkNoteToCard(vault, liveNote, pair.card);
+							ctx.noteOptions().syncBase?.drop(pair.card.id);
+							if (ctx.settings.manualLinkCardWins) {
+								await syncNote(
+									vault,
+									ctx.client(reporter),
+									liveNote,
+									{ ...ctx.noteOptions("pull"), onTrelloWrite },
+									signal,
+								);
+							}
+							linked++;
+							processedKeys.add(pair.card.url);
+							processedKeys.add(pair.note.path);
+							reporter.log("adopt", `${pair.note.basename} ↔ ${pair.card.name}`);
+						} catch (error) {
+							if (signal?.aborted) break;
+							errors++;
+							reporter.log("error", `${pair.note.basename} — ${errorMessage(error)}`);
+						}
+					}
+
+					const ticked = await autoCheckProcessedReportKeys(ctx, processedKeys);
+					const tickedText = ticked > 0 ? ` · ${ticked} report line(s) checked` : "";
+					return ctx.settings.dryRun
+						? `[Dry-run] Would link ${linked} pair(s).`
+						: `Linked ${linked} pair(s) · ${errors} error(s)${tickedText}`;
+				});
+			});
+		},
+		() => true,
+	).open();
 }

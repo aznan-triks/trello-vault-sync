@@ -288,6 +288,7 @@ export async function syncFolder(
 				reporter.log("adopt", pair.card.name);
 			} else {
 				tallyNoteResult(stats, result, (level, message) => reporter.log(level, message), pair.card.name);
+				if (result.direction === "conflict") options.onConflict?.(pair.note.path);
 			}
 		} catch (error) {
 			stats.errors++;
@@ -622,6 +623,7 @@ async function adoptNoteFromElsewhere(
 		shared.signal,
 	);
 	tallyNoteResult(stats, result, (level, message) => reporter.log(level, message), card.name);
+	if (result.direction === "conflict") options.onConflict?.(note.path);
 }
 
 /** What one board's mappings share in a run: read once per board, however many mappings use it. */

@@ -1037,6 +1037,18 @@ export class TrelloVaultSyncSettingsTab extends PluginSettingTab implements Sett
 		}
 
 		this.track(new Setting(root)
+			.setName("Treat subfolders as well-placed")
+			.setDesc(
+				'Used by "Move misplaced notes to their card\'s folder": on keeps notes organized in subfolders under their card\'s mapped folder; off expects every note directly inside the mapped folder.',
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.settings.locationAllowSubfolders).onChange((value) => {
+					this.plugin.settings.locationAllowSubfolders = value;
+					void this.save();
+				}),
+			), "locationAllowSubfolders");
+
+		this.track(new Setting(root)
 			.setName("Auto-create report notes")
 			.setDesc(
 				"Create the report note below when it doesn't exist yet, instead of blocking the audit with an error.",

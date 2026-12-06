@@ -13,6 +13,7 @@ import {
 	type ReportLabels,
 	reportItemKeys,
 } from "./auditReport";
+import { DEFAULT_CONTAINMENT_SCORE, scoreTitleMatch } from "./similarity";
 
 /** Orphan cards (key = card url) become notes; unlinked notes (key = note path) become cards. */
 export type ReportGroupKind = "orphan-cards" | "unlinked-notes";
@@ -95,4 +96,92 @@ export function matchReportKeys<T>(keys: readonly string[], live: ReadonlyMap<st
 		else matched.push(item);
 	}
 	return { matched, skipped };
+}
+
+const UNCHECKED_ITEM_LINE = /^([-*]\s)\[ \](\s.*)$/;
+
+/**
+ * Ticks `[ ]` to `[x]` on every unchecked task line inside the link report whose
+ * key (card URL or note path) belongs to `keys`. Leaves content before the link
+ * report heading, after a following level-1 heading, and already-checked lines untouched.
+ */
+export function checkReportKeys(
+	markdown: string,
+	keys: ReadonlySet<string>,
+	labels: ReportLabels = DEFAULT_REPORT_LABELS,
+): { markdown: string; checkedCount: number } {
+	if (keys.size === 0) return { markdown, checkedCount: 0 };
+	const start = markdown.indexOf(labels.linkHeading);
+	if (start === -1) return { markdown, checkedCount: 0 };
+
+	const eol = markdown.includes("\r\n") ? "\r\n" : "\n";
+	const before = markdown.slice(0, start);
+	const lines = markdown.slice(start).split(/\r?\n/);
+	let checkedCount = 0;
+	let inReport = true;
+
+	const updated = lines.map((line, index) => {
+		if (index > 0 && /^#\s/.test(line)) inReport = false;
+		if (!inReport) return line;
+		const match = line.match(UNCHECKED_ITEM_LINE);
+		if (!match) return line;
+		const itemKeys = reportItemKeys(match[2] ?? "");
+		if (!itemKeys.some((key) => keys.has(key))) return line;
+		checkedCount++;
+		return `${match[1]}[x]${match[2]}`;
+	});
+
+	return {
+		markdown: checkedCount === 0 ? markdown : before + updated.join(eol),
+		checkedCount,
+	};
+}
+
+export interface ReportPairMatch<TCard, TNote> {
+	card: TCard;
+	note: TNote;
+	score: number;
+}
+
+/**
+ * Greedy one-to-one pairing between orphan cards and unlinked notes whose titles
+ * score at or above `threshold`. Highest-scoring pairs are chosen first so each
+ * card and each note is matched at most once.
+ */
+export function matchReportOrphansAndNotes<TCard, TNote>(
+	cards: readonly TCard[],
+	notes: readonly TNote[],
+	cardTitle: (card: TCard) => string,
+	noteTitle: (note: TNote) => string,
+	threshold: number,
+	containmentScore = DEFAULT_CONTAINMENT_SCORE,
+): ReportPairMatch<TCard, TNote>[] {
+	const candidates: Array<{ cardIndex: number; noteIndex: number; score: number }> = [];
+	for (let c = 0; c < cards.length; c++) {
+		const card = cards[c];
+		if (!card) continue;
+		const cTitle = cardTitle(card);
+		for (let n = 0; n < notes.length; n++) {
+			const note = notes[n];
+			if (!note) continue;
+			const score = scoreTitleMatch(noteTitle(note), cTitle, containmentScore);
+			if (score >= threshold) candidates.push({ cardIndex: c, noteIndex: n, score });
+		}
+	}
+
+	candidates.sort((a, b) => b.score - a.score || a.cardIndex - b.cardIndex || a.noteIndex - b.noteIndex);
+
+	const usedCards = new Set<number>();
+	const usedNotes = new Set<number>();
+	const pairs: ReportPairMatch<TCard, TNote>[] = [];
+	for (const candidate of candidates) {
+		if (usedCards.has(candidate.cardIndex) || usedNotes.has(candidate.noteIndex)) continue;
+		const card = cards[candidate.cardIndex];
+		const note = notes[candidate.noteIndex];
+		if (!card || !note) continue;
+		usedCards.add(candidate.cardIndex);
+		usedNotes.add(candidate.noteIndex);
+		pairs.push({ card, note, score: candidate.score });
+	}
+	return pairs;
 }

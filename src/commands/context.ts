@@ -33,8 +33,16 @@ export interface CommandContext {
 	 * Feeds the sidebar's conflict badge, gated by `settings.showConflictIndicator`.
 	 */
 	readonly lastRunConflicts?: number | null;
-	/** Records the last run's conflict count — optional, called from `syncCommands.ts` after each vault/mapping sync. */
-	setLastRunConflicts?(count: number): void;
+	/** Vault paths of notes that conflicted during the most recent sync run(s) — in-memory only. */
+	readonly lastRunConflictPaths?: readonly string[];
+	/** Records the last run's conflict count (and optional note paths) — called from `syncCommands.ts` after each vault/mapping sync. */
+	setLastRunConflicts?(count: number, paths?: readonly string[]): void;
+	/** Records one conflicted note path (e.g. from a single-note sync). */
+	addConflictPath?(path: string): void;
+	/** Removes one resolved/cleanly-synced note path from the unresolved-conflict list. */
+	clearConflictPath?(path: string): void;
+	/** Epoch ms of the last successful sync (manual or auto), or `null` before any sync. */
+	readonly lastSyncAt?: number | null;
 	/** Cards whose note the user deleted and chose to stop recreating: never offered as orphan cards. */
 	ignoredCardIds?(): ReadonlySet<string>;
 	/** Completed sync runs, oldest first, capped at `settings.historyMaxRuns` — feeds "Show the sync history" / "Undo the last sync". */

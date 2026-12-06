@@ -3,9 +3,10 @@ import type { NoteHandle } from "../obsidian/gateway";
 import type { CommandContext } from "./context";
 import { boardIdsForNote } from "./boardPick";
 import { withHistoryRecording } from "./syncHistoryHelper";
-import { parseDueRef } from "../core/dueRef";
+import { cardLink } from "../core/cardViewModel";
+import { formatDueRef, parseDueRef } from "../core/dueRef";
 import { errorMessage } from "../core/errorMessage";
-import { parseLabelsRef } from "../core/labelRef";
+import { parseLabelsRef, sameLabelSet } from "../core/labelRef";
 import { extractBody } from "../core/noteBody";
 import { describeSyncOutcome, tallyNoteResult } from "../core/syncTally";
 import { fetchBoardsCards } from "../features/boardIndex";
@@ -14,7 +15,8 @@ import { unlinkNote } from "../features/unlinkNote";
 import { confirmIfEnabled } from "./confirmAction";
 import { decideForCard, syncNote } from "../features/syncNote";
 import { CardPickerModal } from "../ui/CardPickerModal";
-import { ConflictModal } from "../ui/ConflictModal";
+import { ConflictModal, type ConflictMetadataDiff } from "../ui/ConflictModal";
+import { ListPickerModal } from "../ui/ListPickerModal";
 
 /**
  * `bypassConflict` is the one real difference between "Force pull/push
@@ -58,6 +60,8 @@ export async function syncNoteAt(
 				note.basename,
 			);
 			if (result.direction === "unlinked") reporter.log("warn", "Not linked to a Trello card.");
+			if (result.direction === "conflict") ctx.addConflictPath?.(note.path);
+			else if (result.direction !== "unlinked") ctx.clearConflictPath?.(note.path);
 
 			return describeSyncOutcome(result);
 		});
@@ -153,6 +157,12 @@ export async function linkActivePick(ctx: CommandContext): Promise<void> {
 export async function resolveConflict(ctx: CommandContext): Promise<void> {
 	const note = ctx.activeNote();
 	if (!ctx.ready() || !note) return;
+	await resolveConflictForNote(ctx, note);
+}
+
+/** Checks and opens the side-by-side comparison modal for one specific note. */
+export async function resolveConflictForNote(ctx: CommandContext, note: NoteHandle): Promise<void> {
+	if (!ctx.ready()) return;
 
 	const ref = ctx.vault.getCardRef(note);
 	if (!ref) {
@@ -176,17 +186,109 @@ export async function resolveConflict(ctx: CommandContext): Promise<void> {
 			localDue,
 			localLabels,
 		);
-		if (decision.direction !== "conflict") return "No conflict on this note — nothing to resolve.";
+		if (decision.direction !== "conflict") {
+			ctx.clearConflictPath?.(note.path);
+			return "No conflict on this note — nothing to resolve.";
+		}
+
+		const metadataDiffs: ConflictMetadataDiff[] = [];
+		if (ctx.settings.syncTitle && note.basename !== card.name) {
+			metadataDiffs.push({ label: "Title", localValue: note.basename, remoteValue: card.name });
+		}
+		if (ctx.settings.syncDue) {
+			const localDueText = formatDueRef(localDue) ?? "";
+			const remoteDueText = formatDueRef(card.due) ?? "";
+			if (localDueText !== remoteDueText) {
+				metadataDiffs.push({ label: "Due date", localValue: localDueText, remoteValue: remoteDueText });
+			}
+		}
+		if (ctx.settings.syncLabels) {
+			const remoteLabels = (card.labels ?? [])
+				.map((label) => label.name.trim())
+				.filter((name) => name !== "");
+			if (!sameLabelSet(localLabels, remoteLabels)) {
+				metadataDiffs.push({
+					label: "Labels",
+					localValue: localLabels.join(", "),
+					remoteValue: remoteLabels.join(", "),
+				});
+			}
+		}
 
 		new ConflictModal(
 			ctx.app,
-			{ noteTitle: note.basename, localBody, remoteBody: card.desc ?? "" },
+			{ noteTitle: note.basename, localBody, remoteBody: card.desc ?? "", metadataDiffs },
 			// The user just saw the conflict and picked a side — apply it, don't
 			// report the same conflict back.
-			(direction) => void syncActive(ctx, direction, true),
+			(direction) => void syncNoteAt(ctx, note, direction, true),
 		).open();
 		return "Conflict found — resolve it in the dialog.";
 	});
+}
+
+/** Opens a picker (or goes straight to the modal when only one) for notes that conflicted in the last sync. */
+export async function reviewConflicts(ctx: CommandContext): Promise<void> {
+	if (!ctx.ready()) return;
+	const paths = ctx.lastRunConflictPaths ?? [];
+	const liveNotes = paths
+		.map((path) => ctx.vault.noteAt(path))
+		.filter((note): note is NoteHandle => note !== null);
+
+	if (liveNotes.length === 0) {
+		new Notice("No unresolved conflicts recorded from recent syncs.");
+		return;
+	}
+
+	const openAndResolve = async (note: NoteHandle): Promise<void> => {
+		if (typeof ctx.app?.workspace?.openLinkText === "function") {
+			await ctx.app.workspace.openLinkText(note.path, "", false);
+		}
+		await resolveConflictForNote(ctx, note);
+	};
+
+	if (liveNotes.length === 1 && liveNotes[0]) {
+		await openAndResolve(liveNotes[0]);
+		return;
+	}
+
+	new ListPickerModal(
+		ctx.app,
+		liveNotes.map((note) => ({ id: note.path, name: note.path })),
+		(choice) => {
+			const picked = liveNotes.find((note) => note.path === choice.id);
+			if (picked) void openAndResolve(picked);
+		},
+		"Choose a conflicted note to resolve…",
+	).open();
+}
+
+/** Opens the active note's linked Trello card in the browser or Trello desktop app (following `cardView.openLinksIn`). */
+export function openActiveCardOnTrello(ctx: CommandContext): void {
+	const note = ctx.activeNote();
+	if (!note) return;
+	const ref = ctx.vault.getCardRef(note);
+	if (!ref) {
+		new Notice("Not linked to a Trello card.");
+		return;
+	}
+	const url = cardLink(`https://trello.com/c/${encodeURIComponent(ref.cardId)}`, ctx.settings.cardView.openLinksIn);
+	window.open(url, "_blank", "noopener");
+}
+
+/** Copies the active note's linked Trello card HTTPS URL to the system clipboard. */
+export function copyActiveCardUrl(ctx: CommandContext): void {
+	const note = ctx.activeNote();
+	if (!note) return;
+	const ref = ctx.vault.getCardRef(note);
+	if (!ref) {
+		new Notice("Not linked to a Trello card.");
+		return;
+	}
+	const url = `https://trello.com/c/${encodeURIComponent(ref.cardId)}`;
+	void navigator.clipboard?.writeText(url).then(
+		() => new Notice("Trello card URL copied to clipboard."),
+		() => new Notice("Could not copy Trello card URL to clipboard."),
+	);
 }
 
 export async function toggleDryRun(ctx: CommandContext): Promise<void> {

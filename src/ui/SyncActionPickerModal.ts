@@ -1,14 +1,13 @@
-import { Modal, Setting, type App } from "obsidian";
+import { Modal, type App } from "obsidian";
 import { describeSyncAction, type SyncRun } from "../core/syncHistory";
 import { renderConfirmActions } from "./confirmActions";
+import { renderFilterableSelectionList } from "./MultiSelectPickerModal";
 
 /**
  * Lets the user check which of one run's actions to undo, leaving the rest in
- * place — the one genuinely new component of this feature: no existing modal
- * does multi-selection, and `FuzzySuggestModal` (used for `SyncRunPickerModal`)
- * can't by construction. Lists what each action touched (kind + path/card),
- * never its content. Nothing checked and "Undo selected" clicked → `onConfirm`
- * is still called, with an empty set; the caller decides how to report that.
+ * place — lists what each action touched (kind + path/card), never its content.
+ * Nothing checked and "Undo selected" clicked → `onConfirm` is still called,
+ * with an empty set; the caller decides how to report that.
  */
 export class SyncActionPickerModal extends Modal {
 	private readonly selected = new Set<number>();
@@ -30,14 +29,13 @@ export class SyncActionPickerModal extends Modal {
 			text: "Check the writes to undo. Anything left unchecked stays in history, still undoable later.",
 		});
 
-		const list = contentEl.createDiv({ cls: "tvs-action-picker__list" });
-		this.run.actions.forEach((action, index) => {
-			new Setting(list).setName(describeSyncAction(action)).addToggle((toggle) =>
-				toggle.setValue(false).onChange((value) => {
-					if (value) this.selected.add(index);
-					else this.selected.delete(index);
-				}),
-			);
+		renderFilterableSelectionList({
+			container: contentEl,
+			items: this.run.actions,
+			labelFor: describeSyncAction,
+			selected: this.selected,
+			listCls: "tvs-action-picker__list",
+			placeholder: "Filter writes by path or kind...",
 		});
 
 		renderConfirmActions(

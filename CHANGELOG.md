@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.27.0] — 2026-12-06
+
+### Added
+
+- **Plain:** **Link report auto-check & match linking** — Processed items are automatically ticked `[x]` in the link report (`auditReportAutoCheck`), and *"Link matching cards and notes from the link report"* pairs similar orphans and unlinked notes without creating duplicates.
+  **Technical:** `checkReportKeys`/`matchReportOrphansAndNotes` (`core/auditReportSelection.ts`), `scoreTitleMatch` (`core/similarity.ts`), `linkMatchesFromAuditReport` (`commands/auditReportCreateCommand.ts`).
+- **Plain:** **Move misplaced notes in one pass** — *"Move misplaced notes to their card's folder"* lists linked notes outside their card's mapped folder and moves selected ones (undoable via history, with subfolder support via `locationAllowSubfolders`).
+  **Technical:** `core/locationPlan.ts`, `features/fixLocations.ts`, `auditCommands.fixMisplacedNotes` (`fix-misplaced-notes`).
+- **Plain:** **Clickable conflict review & metadata diff** — Clicking the conflict badge in the sidebar or status bar opens *"Review unresolved conflicts"*, and the conflict dialog now shows title, due date, and label differences above the body diff.
+  **Technical:** `lastRunConflictPaths` tracking (`main.ts`, `syncCommands.ts`, `syncVault`/`syncFolder`), `noteCommands.reviewConflicts`, and `ConflictMetadataDiff` (`ui/ConflictModal.ts`).
+- **Plain:** **Per-folder undo & filterable bulk pickers** — *"Undo the last sync for a folder"* reverts only writes inside one folder, and multi-select/undo modals now offer live search, selection counts, and *Select all / Deselect all*.
+  **Technical:** `foldersInRun`/`actionMatchesFolder` (`core/syncHistory.ts`), `undoRunForFolder` (`features/rollback.ts`), `renderFilterableSelectionList` (`ui/MultiSelectPickerModal.ts`, `ui/SyncActionPickerModal.ts`).
+- **Plain:** **Card shortcuts, due presets, log filters & JSON settings backup** — Added *"Open this note's card on Trello"* and *"Copy this note's Trello card URL"* commands, Card View *Copy URL* and *Today / Tomorrow / +1 week* due presets (`quickDueHour`), sidebar last-sync badge, *All / Issues / Writes* log filters + *Copy log*, and JSON settings export/import (credentials stripped by default and preserved on import).
+  **Technical:** `noteCommands.openActiveCardOnTrello`/`copyActiveCardUrl`, `duePresetInputValue` (`core/cardViewModel.ts`), `filterJournalEntries`/`formatJournalForCopy` (`core/journal.ts`), `core/settingsTransfer.ts`, `ui/SettingsTransferModal.ts`.
+
 ## [1.26.1] — 2026-12-06
 
 ### Fixed

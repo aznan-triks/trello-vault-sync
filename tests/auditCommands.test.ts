@@ -2,6 +2,11 @@ import { describe, expect, test, vi } from "vitest";
 
 const notices: string[] = [];
 vi.mock("obsidian", () => ({
+	Modal: class Modal {
+		constructor(_app: unknown) {}
+		open(): void {}
+		close(): void {}
+	},
 	FuzzySuggestModal: class FuzzySuggestModal {
 		constructor(_app: unknown) {}
 		setPlaceholder(_text: string): void {}
@@ -14,11 +19,12 @@ vi.mock("obsidian", () => ({
 	},
 }));
 
-import { openLinkReport, runChangesHtmlExport } from "../src/commands/auditCommands";
+import { fixMisplacedNotes, openLinkReport, runChangesHtmlExport } from "../src/commands/auditCommands";
 import type { CommandContext } from "../src/commands/context";
 import { silentReporter } from "../src/obsidian/gateway";
 import { DEFAULT_SETTINGS } from "../src/settings/types";
-import { FakeVault, clientFor, FATE_OPTIONS } from "./fakes";
+import { MultiSelectPickerModal } from "../src/ui/MultiSelectPickerModal";
+import { FakeVault, card, clientFor, FATE_OPTIONS } from "./fakes";
 
 /** Just enough of `CommandContext` for `runChangesHtmlExport` to run — `run()` invokes the body directly, no panel. */
 function fakeContext(overrides: Partial<CommandContext> = {}): CommandContext {
@@ -138,5 +144,47 @@ describe("openLinkReport", () => {
 		await openLinkReport(ctxWith(new FakeVault(), "Audit/links.md", opened));
 		expect(opened).toEqual([]);
 		expect(notices[0]).toContain("Run \"Report unlinked cards and notes");
+	});
+});
+
+describe("fixMisplacedNotes command", () => {
+	test("scans misplaced notes, lets the user pick via MultiSelectPickerModal, and moves chosen notes with history", async () => {
+		const vault = new FakeVault({
+			"Inbox/Alpha.md": { content: '---\ntrello_board_card_id: "board;c1"\n---\n\nbody' },
+		});
+		const { client } = clientFor(
+			[card({ id: "c1", idList: "l-done", name: "Alpha" })],
+			[{ id: "l-done", name: "Done" }],
+		);
+		let capturedItems: unknown[] | undefined;
+		let capturedConfirm: ((chosen: unknown[]) => void) | undefined;
+		const spy = vi.spyOn(MultiSelectPickerModal.prototype, "open").mockImplementation(function (this: MultiSelectPickerModal<unknown>) {
+			const self = this as unknown as { items: unknown[]; onConfirm: (chosen: unknown[]) => void };
+			capturedItems = self.items;
+			capturedConfirm = self.onConfirm;
+		});
+
+		const recordedRuns: unknown[] = [];
+		const ctx = fakeContext({
+			vault,
+			client: () => client,
+			settings: {
+				...DEFAULT_SETTINGS,
+				boardId: "board",
+				mappings: [{ listId: "l-done", folder: "Done", templateName: "" }],
+			},
+			recordSyncRun: async (_scope, actions) => {
+				recordedRuns.push(actions);
+			},
+		});
+
+		await fixMisplacedNotes(ctx);
+		spy.mockRestore();
+
+		expect(capturedItems).toHaveLength(1);
+		capturedConfirm!(capturedItems!);
+		await vi.waitFor(() => expect(recordedRuns).toHaveLength(1));
+		expect(vault.exists("Done/Alpha.md")).toBe(true);
+		expect(vault.exists("Inbox/Alpha.md")).toBe(false);
 	});
 });

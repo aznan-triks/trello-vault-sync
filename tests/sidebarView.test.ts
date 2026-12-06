@@ -565,4 +565,29 @@ describe("SidebarView", () => {
 		wizardBtn?.trigger("click");
 		expect(openOnboarding).toHaveBeenCalledTimes(1);
 	});
+
+	test("filters activity journal by All / Issues / Writes and shows last-sync badge", async () => {
+		const ctx = fakeContext({
+			lastSyncAt: new Date(2026, 11, 6, 14, 30, 0).getTime(),
+			journal: [
+				{ level: "info", message: "Started" },
+				{ level: "pull", message: "Updated Hero" },
+				{ level: "error", message: "Failed request" },
+			],
+		});
+		const view = new SidebarView({} as never, ctx);
+		await view.onOpen();
+
+		const content = (view as unknown as { contentEl: FakeElement }).contentEl;
+		expect(content.querySelector(".tvs-badge--muted")?.text).toContain("Synced");
+		expect(content.querySelectorAll(".tvs-panel__row")).toHaveLength(3);
+
+		const filterBtns = content.querySelectorAll(".tvs-sidebar__journal-filter-btn");
+		const issuesBtn = filterBtns.find((b) => b.text === "Issues");
+		const writesBtn = filterBtns.find((b) => b.text === "Writes");
+		issuesBtn?.trigger("click");
+		expect(content.querySelectorAll(".tvs-panel__row")).toHaveLength(1);
+		writesBtn?.trigger("click");
+		expect(content.querySelectorAll(".tvs-panel__row")).toHaveLength(1);
+	});
 });

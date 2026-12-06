@@ -1,8 +1,9 @@
 import { Notice } from "obsidian";
 import { confirmIfEnabled } from "./confirmAction";
 import type { CommandContext } from "./context";
-import { lastRun, replaceRunAt, type SyncAction, type SyncRun } from "../core/syncHistory";
-import { undoRun, undoRunForNote, undoSelectedActions, type UndoStats } from "../features/rollback";
+import { foldersInRun, lastRun, replaceRunAt, type SyncAction, type SyncRun } from "../core/syncHistory";
+import { undoRun, undoRunForFolder, undoRunForNote, undoSelectedActions, type UndoStats } from "../features/rollback";
+import { ListPickerModal } from "../ui/ListPickerModal";
 import { SyncActionPickerModal } from "../ui/SyncActionPickerModal";
 import { SyncRunPickerModal } from "../ui/SyncRunPickerModal";
 import type { TrelloClient } from "../trello/client";
@@ -208,4 +209,71 @@ export async function undoSyncRunPicked(ctx: CommandContext): Promise<void> {
 			void undoPickedActions(ctx, run, selectedIndices);
 		}).open();
 	}).open();
+}
+
+/** Reverts only the writes from the latest sync run that touched notes inside a chosen folder. */
+export async function undoLastSyncForFolder(ctx: CommandContext): Promise<void> {
+	if (!ctx.settings.historyEnabled) {
+		new Notice("Trello Vault Sync: sync history is disabled in settings.");
+		return;
+	}
+	const last = lastRun(ctx.history);
+	if (!last) {
+		new Notice("Trello Vault Sync: no sync run to undo.");
+		return;
+	}
+	const folders = foldersInRun(last);
+	if (folders.length === 0) {
+		new Notice("Trello Vault Sync: the last sync run has no actions to undo.");
+		return;
+	}
+
+	const confirmFolderUndo = (folder: string, actionCount: number): void => {
+		const folderLabel = folder || "(vault root)";
+		void confirmIfEnabled(
+			ctx,
+			ctx.settings.confirmUndo,
+			`Undo ${actionCount} action(s) in "${folderLabel}" from the last sync run? This reverts its writes in the vault${
+				ctx.settings.historyRevertTrelloWrites ? " and on Trello" : ""
+			}.`,
+			"Undo",
+			async () => {
+				await ctx.run(`Undo folder — ${folderLabel}`, async (reporter, signal) => {
+					const { client, trelloRevertDisabled } = undoClientFor(ctx, reporter);
+					const ids = cardIdsOf(ctx, last);
+					const { stats, remainingRun, reverted } = await undoRunForFolder(
+						ctx.vault,
+						last,
+						folder,
+						(level, message) => reporter.log(level, message),
+						signal,
+						client,
+						trelloRevertDisabled,
+					);
+					forgetBases(ctx, ids, reverted);
+					const index = ctx.history.indexOf(last);
+					if (index !== -1) await ctx.setHistory(replaceRunAt(ctx.history, index, remainingRun));
+					return describeUndoStats(stats);
+				});
+			},
+		);
+	};
+
+	if (folders.length === 1 && folders[0]) {
+		confirmFolderUndo(folders[0].folder, folders[0].count);
+		return;
+	}
+
+	new ListPickerModal(
+		ctx.app,
+		folders.map((entry) => ({
+			id: entry.folder,
+			name: `${entry.folder || "(vault root)"} — ${entry.count} action(s)`,
+		})),
+		(picked) => {
+			const match = folders.find((entry) => entry.folder === picked.id);
+			if (match) confirmFolderUndo(match.folder, match.count);
+		},
+		"Choose a folder from the last sync to undo…",
+	).open();
 }

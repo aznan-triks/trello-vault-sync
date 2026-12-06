@@ -1,6 +1,7 @@
 import { errorMessage } from "../core/errorMessage";
 import type { LogLevel } from "../core/journal";
 import {
+	actionMatchesFolder,
 	planActionUndo,
 	planTrelloUndo,
 	type CurrentTrelloState,
@@ -316,4 +317,28 @@ export function undoRunForNote(
 	trelloRevertDisabled = false,
 ): Promise<UndoResult> {
 	return undoSelectedActions(vault, run, (action) => action.path === notePath, log, signal, client, trelloRevertDisabled);
+}
+
+/**
+ * Undoes only the actions of a run that touch notes inside `folder` (including nested subfolders and renames
+ * into or out of `folder`). Empty `folder` matches the entire run.
+ */
+export function undoRunForFolder(
+	vault: VaultGateway,
+	run: SyncRun,
+	folder: string,
+	log: (level: LogLevel, message: string) => void = () => {},
+	signal?: AbortSignal,
+	client?: TrelloClient,
+	trelloRevertDisabled = false,
+): Promise<UndoResult> {
+	return undoSelectedActions(
+		vault,
+		run,
+		(action) => actionMatchesFolder(action, folder),
+		log,
+		signal,
+		client,
+		trelloRevertDisabled,
+	);
 }

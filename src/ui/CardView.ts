@@ -4,6 +4,7 @@ import { COMMANDS } from "../commands/registry";
 import {
 	cardLink,
 	checklistProgress,
+	duePresetInputValue,
 	dueState,
 	dueToInputValue,
 	inputValueToDue,
@@ -11,6 +12,7 @@ import {
 	visibleSections,
 	type CardViewEditableField,
 	type CardViewSection,
+	type QuickDuePreset,
 } from "../core/cardViewModel";
 import { registeredBoards, type BoardRef } from "../core/boardResolve";
 import { resolveCustomFields } from "../core/customFieldRef";
@@ -251,6 +253,12 @@ export class CardView extends ItemView {
 		button("refresh-cw", "Reload the card from Trello", () => this.follow(true));
 		button("external-link", "Open on Trello", () => {
 			window.open(cardLink(card.url, this.ctx.settings.cardView.openLinksIn));
+		});
+		button("copy", "Copy card URL", () => {
+			void navigator.clipboard?.writeText(card.url).then(
+				() => new Notice("Card URL copied to clipboard."),
+				() => new Notice("Could not copy card URL to clipboard."),
+			);
 		});
 		button("link", "Link this note to another card", afterCommand("link-active-note-pick"));
 		button("unlink", "Unlink this note from its card", afterCommand("unlink-active-note"));
@@ -658,6 +666,18 @@ export class CardView extends ItemView {
 		const form = el.createDiv({ cls: "tvs-card-view__form" });
 		const input = form.createEl("input", { cls: "tvs-card-view__input", attr: { type: "datetime-local" } });
 		input.value = dueToInputValue(card.due);
+		const presets = form.createDiv({ cls: "tvs-card-view__due-presets" });
+		const presetSpecs: Array<{ preset: QuickDuePreset; label: string }> = [
+			{ preset: "today", label: "Today" },
+			{ preset: "tomorrow", label: "Tomorrow" },
+			{ preset: "next-week", label: "+1 week" },
+		];
+		for (const { preset, label } of presetSpecs) {
+			const chip = presets.createEl("button", { cls: "tvs-card-view__preset-btn", text: label });
+			chip.addEventListener("click", () => {
+				input.value = duePresetInputValue(preset, new Date(), this.ctx.settings.cardView.quickDueHour);
+			});
+		}
 		const doneLabel = form.createEl("label", { cls: "tvs-card-view__check" });
 		const done = doneLabel.createEl("input", { attr: { type: "checkbox" } });
 		done.checked = card.dueComplete === true;

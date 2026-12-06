@@ -20,6 +20,7 @@ export async function syncAllLinked(
 
 	await ctx.run(direction ? `${direction === "pull" ? "Pull" : "Push"} — vault` : "Vault sync", async (reporter, signal) => {
 		return withHistoryRecording(ctx, ctx.settings.scope, async (vault, onTrelloWrite) => {
+			const conflictPaths: string[] = [];
 			const stats = await syncVault(
 				vault,
 				ctx.client(reporter),
@@ -32,12 +33,18 @@ export async function syncAllLinked(
 						? [...ctx.settings.excludedFolders, ...ctx.settings.mappings.map((m) => m.folder)]
 						: ctx.settings.excludedFolders,
 				},
-				{ ...ctx.noteOptions(direction), onTrelloWrite },
+				{
+					...ctx.noteOptions(direction),
+					onTrelloWrite,
+					onConflict: (path) => {
+						if (!conflictPaths.includes(path)) conflictPaths.push(path);
+					},
+				},
 				reporter,
 				signal,
 			);
 			reportStats(reporter, stats);
-			ctx.setLastRunConflicts?.(stats.conflicts);
+			ctx.setLastRunConflicts?.(stats.conflicts, conflictPaths);
 			return `↓ ${stats.pulled} · ↑ ${stats.pushed} · = ${stats.skipped} · ⚠ ${stats.conflicts} · 👻 ${stats.phantoms} · ✕ ${stats.errors}`;
 		});
 	}, { countsAsSync: direction === undefined });
@@ -59,17 +66,25 @@ export async function runMapping(ctx: CommandContext, mapping: FolderMapping, di
 	const verb = direction === "pull" ? "Pull" : direction === "push" ? "Push" : "Sync";
 	await ctx.run(`${verb} — ${mapping.folder}`, async (reporter, signal) => {
 		return withHistoryRecording(ctx, mapping.folder, async (vault, onTrelloWrite) => {
+			const conflictPaths: string[] = [];
 			const stats = await syncFolder(
 				vault,
 				ctx.client(reporter),
 				mapping,
-				{ ...ctx.folderOptions(direction), onTrelloWrite, onCardCreate: onTrelloWrite },
+				{
+					...ctx.folderOptions(direction),
+					onTrelloWrite,
+					onCardCreate: onTrelloWrite,
+					onConflict: (path) => {
+						if (!conflictPaths.includes(path)) conflictPaths.push(path);
+					},
+				},
 				reporter,
 				undefined,
 				signal,
 			);
 			reportStats(reporter, stats);
-			ctx.setLastRunConflicts?.(stats.conflicts);
+			ctx.setLastRunConflicts?.(stats.conflicts, conflictPaths);
 			const cardsCreated = stats.createdCards > 0 ? ` · ✨ ${stats.createdCards}` : "";
 			return `+ ${stats.created}${cardsCreated} · 🔗 ${stats.adopted} · ↓ ${stats.pulled} · ↑ ${stats.pushed} · 🗑 ${stats.deleted} · ✕ ${stats.errors}`;
 		});
@@ -85,16 +100,24 @@ export async function syncAllMappings(ctx: CommandContext): Promise<void> {
 
 	await ctx.run("Sync all mappings", async (reporter, signal) => {
 		return withHistoryRecording(ctx, "", async (vault, onTrelloWrite) => {
+			const conflictPaths: string[] = [];
 			const total = await syncAllMappingsFeature(
 				vault,
 				ctx.client(reporter),
 				ctx.settings.mappings,
-				{ ...ctx.folderOptions(), onTrelloWrite, onCardCreate: onTrelloWrite },
+				{
+					...ctx.folderOptions(),
+					onTrelloWrite,
+					onCardCreate: onTrelloWrite,
+					onConflict: (path) => {
+						if (!conflictPaths.includes(path)) conflictPaths.push(path);
+					},
+				},
 				reporter,
 				signal,
 			);
 			reportStats(reporter, total);
-			ctx.setLastRunConflicts?.(total.conflicts);
+			ctx.setLastRunConflicts?.(total.conflicts, conflictPaths);
 			const cardsCreated = total.createdCards > 0 ? ` · ✨ ${total.createdCards}` : "";
 			return `${ctx.settings.mappings.length} folder(s) · + ${total.created}${cardsCreated} · ↓ ${total.pulled} · ↑ ${total.pushed} · ✕ ${total.errors}`;
 		});

@@ -154,6 +154,7 @@ export async function syncVault(
 				signal,
 			);
 			tallyNoteResult(stats, result, (level, message) => reporter.log(level, message), note.basename);
+			if (result.direction === "conflict") options.onConflict?.(note.path);
 		} catch (error) {
 			stats.errors++;
 			reporter.log("error", `${note.basename} — ${errorMessage(error)}`);

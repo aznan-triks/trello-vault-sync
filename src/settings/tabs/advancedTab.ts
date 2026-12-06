@@ -5,6 +5,7 @@ import { DEFAULT_DUE_KEY } from "../../core/dueRef";
 import { DEFAULT_DRY_RUN_PREFIX } from "../../core/journal";
 import { DEFAULT_LABELS_KEY } from "../../core/labelRef";
 import { DEFAULT_ACTIONS_PAGE_LIMIT, DEFAULT_RETRYABLE_STATUS_CODES } from "../../trello/client";
+import { SettingsTransferModal } from "../../ui/SettingsTransferModal";
 import type { SettingsTabHost } from "../host";
 import {
 	CHANGE_LOG_AVATAR_SIZES,
@@ -506,6 +507,27 @@ export function renderAdvancedTab(host: SettingsTabHost, root: HTMLElement): voi
 		"writeTrelloPluginNoteId",
 	);
 	host.renderCleanupHelper(root, "plugin-note-id");
+
+	new Setting(root).setName("Backup & restore settings").setHeading();
+	new Setting(root)
+		.setName("Export or import configuration (JSON)")
+		.setDesc(
+			"Back up your mappings, sync rules, and preferences to JSON, or restore them on another vault. API key and token are stripped by default on export and preserved on import when omitted.",
+		)
+		.addButton((button) =>
+			button.setButtonText("Export JSON").onClick(() => {
+				new SettingsTransferModal(host.app, "export", host.plugin.settings).open();
+			}),
+		)
+		.addButton((button) =>
+			button.setButtonText("Import JSON").onClick(() => {
+				new SettingsTransferModal(host.app, "import", host.plugin.settings, async (next) => {
+					host.plugin.settings = next;
+					await host.save();
+					host.display();
+				}).open();
+			}),
+		);
 
 	host.track(
 		new Setting(expert)

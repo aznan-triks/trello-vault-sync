@@ -392,4 +392,23 @@ describe("OAuth callback handling & orphan syncBase pruning", () => {
 		expect(removed).toBe(2);
 		expect(Object.keys(instance.syncBases)).toEqual(["c2"]);
 	});
+
+	test("conflict path helpers deduplicate, clear individually, and reset cleanly", () => {
+		const { instance } = plugin();
+		instance.setLastRunConflicts(2, ["A.md", "B.md", "A.md"]);
+		expect(instance.lastRunConflicts).toBe(2);
+		expect(instance.lastRunConflictPaths).toEqual(["A.md", "B.md"]);
+
+		instance.addConflictPath("C.md");
+		expect(instance.lastRunConflicts).toBe(3);
+		expect(instance.lastRunConflictPaths).toEqual(["A.md", "B.md", "C.md"]);
+
+		instance.clearConflictPath("B.md");
+		expect(instance.lastRunConflicts).toBe(2);
+		expect(instance.lastRunConflictPaths).toEqual(["A.md", "C.md"]);
+
+		instance.setLastRunConflicts(0);
+		expect(instance.lastRunConflicts).toBe(0);
+		expect(instance.lastRunConflictPaths).toEqual([]);
+	});
 });

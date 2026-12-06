@@ -769,4 +769,20 @@ describe("normalizeSettings: multi-board audits", () => {
 		expect(settings.auditChangesCursors).toEqual({ b2: "x1" });
 		expect(normalizeSettings({ auditChangesCursors: "nope" } as never).auditChangesCursors).toEqual({});
 	});
+
+	test("QoL settings default to on and normalize explicit false safely", () => {
+		const defaults = normalizeSettings({});
+		expect(defaults.auditReportAutoCheck).toBe(true);
+		expect(defaults.locationAllowSubfolders).toBe(true);
+		expect(defaults.cardView.quickDueHour).toBe(18);
+
+		const custom = normalizeSettings({
+			auditReportAutoCheck: false,
+			locationAllowSubfolders: false,
+			cardView: { quickDueHour: 9 },
+		});
+		expect(custom.auditReportAutoCheck).toBe(false);
+		expect(custom.locationAllowSubfolders).toBe(false);
+		expect(custom.cardView.quickDueHour).toBe(9);
+	});
 });

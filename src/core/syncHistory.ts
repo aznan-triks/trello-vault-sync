@@ -123,6 +123,41 @@ export function lastRun(runs: readonly SyncRun[]): SyncRun | undefined {
 	return runs[runs.length - 1];
 }
 
+/** Parent folder of a vault-relative file path (`""` for files at the vault root). */
+export function folderOfPath(path: string): string {
+	const normalized = path.replace(/\\/g, "/").replace(/^\/+/, "");
+	const slash = normalized.lastIndexOf("/");
+	return slash === -1 ? "" : normalized.slice(0, slash);
+}
+
+/** True when `filePath` is directly inside `folder` or any nested subfolder under it (`""` matches every path). */
+function pathUnderFolder(filePath: string, folder: string): boolean {
+	const target = folder.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+	if (target === "") return true;
+	const normalized = filePath.replace(/\\/g, "/").replace(/^\/+/, "");
+	return normalized.startsWith(`${target}/`);
+}
+
+/** True when `action` touched a note inside `folder` (checking both paths of a rename). */
+export function actionMatchesFolder(action: SyncAction, folder: string): boolean {
+	if (pathUnderFolder(action.path, folder)) return true;
+	if (action.kind === "rename" && pathUnderFolder(action.previousPath, folder)) return true;
+	return false;
+}
+
+/** Distinct immediate folders touched by `run`, with the count of actions affecting each folder (sorted alphabetically). */
+export function foldersInRun(run: SyncRun): Array<{ folder: string; count: number }> {
+	const counts = new Map<string, number>();
+	for (const action of run.actions) {
+		const touched = new Set<string>([folderOfPath(action.path)]);
+		if (action.kind === "rename") touched.add(folderOfPath(action.previousPath));
+		for (const folder of touched) counts.set(folder, (counts.get(folder) ?? 0) + 1);
+	}
+	return [...counts.entries()]
+		.map(([folder, count]) => ({ folder, count }))
+		.sort((a, b) => a.folder.localeCompare(b.folder));
+}
+
 /**
  * Returns `runs` with the run at `index` replaced by `run` — or removed
  * entirely when `run.actions` is empty, since an emptied run is nothing left

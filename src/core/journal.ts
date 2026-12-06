@@ -31,3 +31,32 @@ export function prefixDryRunMessage(message: string, dryRun: boolean, prefix = D
 	if (!dryRun || prefix === "" || message.startsWith(prefix)) return message;
 	return `${prefix}${message}`;
 }
+
+export type JournalFilter = "all" | "issues" | "writes";
+
+const ISSUE_LEVELS: ReadonlySet<LogLevel> = new Set(["warn", "error"]);
+const WRITE_LEVELS: ReadonlySet<LogLevel> = new Set(["pull", "push", "create", "adopt", "rename", "delete"]);
+
+/** Whether a log level belongs to the selected sidebar activity filter. */
+export function matchesJournalFilter(level: LogLevel, filter: JournalFilter): boolean {
+	if (filter === "all") return true;
+	if (filter === "issues") return ISSUE_LEVELS.has(level);
+	return WRITE_LEVELS.has(level);
+}
+
+/** Returns only the entries matching `filter`, preserving order. */
+export function filterJournalEntries(entries: readonly JournalEntry[], filter: JournalFilter): JournalEntry[] {
+	if (filter === "all") return [...entries];
+	return entries.filter((entry) => matchesJournalFilter(entry.level, filter));
+}
+
+/** Plain-text representation of journal entries (newest first) ready for clipboard copy or bug reports. */
+export function formatJournalForCopy(entries: readonly JournalEntry[]): string {
+	return [...entries]
+		.reverse()
+		.map((entry) => {
+			const src = entry.source ? ` [${entry.source}]` : "";
+			return `[${entry.level.toUpperCase()}]${src} ${entry.message}`;
+		})
+		.join("\n");
+}

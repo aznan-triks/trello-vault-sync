@@ -1,7 +1,7 @@
 import { alignNotesWithSettings } from "./alignCommand";
 import { addBoardToReferences } from "./boardPrefixCommand";
 import * as auditCommands from "./auditCommands";
-import { createFromAuditReport } from "./auditReportCreateCommand";
+import { createFromAuditReport, linkMatchesFromAuditReport } from "./auditReportCreateCommand";
 import type { CommandContext } from "./context";
 import { createCardFromActiveNote, createCardsFromPhantomNotes } from "./createCardCommand";
 import { createNoteFromOrphanCard } from "./createNoteCommand";
@@ -138,6 +138,24 @@ export const COMMANDS: CommandDescriptor[] = [
 		},
 	},
 	{
+		id: "open-card-on-trello",
+		name: "Open this note's card on Trello",
+		icon: "external-link",
+		section: "Active note",
+		description: "Open the active note's linked Trello card in your browser or Trello desktop app.",
+		tone: "default",
+		run: (ctx) => noteCommands.openActiveCardOnTrello(ctx),
+	},
+	{
+		id: "copy-card-url",
+		name: "Copy this note's Trello card URL",
+		icon: "copy",
+		section: "Active note",
+		description: "Copy the active note's linked Trello card link to the clipboard.",
+		tone: "default",
+		run: (ctx) => noteCommands.copyActiveCardUrl(ctx),
+	},
+	{
 		id: "create-card-from-active-note",
 		name: "Create a card from this note",
 		icon: "plus-circle",
@@ -255,6 +273,15 @@ export const COMMANDS: CommandDescriptor[] = [
 		run: (ctx) => forceSyncCommands.forcePushVault(ctx),
 	},
 	{
+		id: "review-conflicts",
+		name: "Review unresolved conflicts",
+		icon: "alert-triangle",
+		section: "Vault",
+		description: "Pick a conflicted note from the last sync run and open the side-by-side comparison dialog.",
+		tone: "history",
+		run: (ctx) => noteCommands.reviewConflicts(ctx),
+	},
+	{
 		id: "clean-up-notes",
 		name: "Clean up notes to match current settings",
 		icon: "eraser",
@@ -328,6 +355,15 @@ export const COMMANDS: CommandDescriptor[] = [
 		run: (ctx) => createFromAuditReport(ctx, "cards"),
 	},
 	{
+		id: "link-matches-from-audit-report",
+		name: "Link matching cards and notes from the link report",
+		icon: "link",
+		section: "Create",
+		description: "Pair unchecked orphan cards and unlinked notes from the link report by title similarity and link the ones you choose.",
+		tone: "link",
+		run: (ctx) => linkMatchesFromAuditReport(ctx),
+	},
+	{
 		id: "open-link-audit-report",
 		name: "Open the link report",
 		icon: "file-search",
@@ -344,6 +380,15 @@ export const COMMANDS: CommandDescriptor[] = [
 		description: "Report notes whose folder doesn't match their card's current Trello list.",
 		tone: "audit",
 		run: (ctx) => auditCommands.runLocationAudit(ctx),
+	},
+	{
+		id: "fix-misplaced-notes",
+		name: "Move misplaced notes to their card's folder",
+		icon: "folder-input",
+		section: "Audit",
+		description: "Find linked notes outside their card's mapped folder and move the ones you choose (undoable from sync history).",
+		tone: "audit",
+		run: (ctx) => auditCommands.fixMisplacedNotes(ctx),
 	},
 	{
 		id: "audit-changes",
@@ -389,6 +434,15 @@ export const COMMANDS: CommandDescriptor[] = [
 		description: "Pick a past sync run and choose which of its writes to revert.",
 		tone: "history",
 		run: (ctx) => historyCommands.undoSyncRunPicked(ctx),
+	},
+	{
+		id: "undo-last-sync-folder",
+		name: "Undo the last sync for a folder",
+		icon: "folder-minus",
+		section: "History",
+		description: "Revert only the writes from the latest sync run that touched notes inside a chosen folder.",
+		tone: "history",
+		run: (ctx) => historyCommands.undoLastSyncForFolder(ctx),
 	},
 	{
 		id: "undo-last-sync-active-note",
