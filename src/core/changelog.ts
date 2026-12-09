@@ -9,6 +9,7 @@ export interface ChangelogVoiceBlock {
 export interface RawChangelogItem {
 	ver: string;
 	date: string;
+	title?: string;
 	bodyContent: string;
 }
 
@@ -37,6 +38,7 @@ export const KNOWN_CATEGORIES = ["Added", "Changed", "Fixed", "Removed", "Securi
 export const CATEGORY_ICON_MAP: Record<string, string> = {
 	Added: "✨",
 	Changed: "⚡",
+	Improved: "⚡",
 	Fixed: "🐛",
 	Removed: "🗑️",
 	Security: "🛡️",
@@ -46,6 +48,7 @@ export const CATEGORY_ICON_MAP: Record<string, string> = {
 	// Fallback mappings
 	"Ajout\u00e9": "✨",
 	"Modifi\u00e9": "⚡",
+	"Am\u00e9lior\u00e9": "⚡",
 	"Corrig\u00e9": "🐛",
 	"Supprim\u00e9": "🗑️",
 	"S\u00e9curit\u00e9": "🛡️",
@@ -55,6 +58,7 @@ export const CATEGORY_ICON_MAP: Record<string, string> = {
 export const CATEGORY_CLASS_MAP: Record<string, string> = {
 	Added: "tvs-cl-added",
 	Changed: "tvs-cl-modified",
+	Improved: "tvs-cl-modified",
 	Fixed: "tvs-cl-fixed",
 	Removed: "tvs-cl-removed",
 	Security: "tvs-cl-security",
@@ -64,6 +68,7 @@ export const CATEGORY_CLASS_MAP: Record<string, string> = {
 	// Fallback mappings
 	"Ajout\u00e9": "tvs-cl-added",
 	"Modifi\u00e9": "tvs-cl-modified",
+	"Am\u00e9lior\u00e9": "tvs-cl-modified",
 	"Corrig\u00e9": "tvs-cl-fixed",
 	"Supprim\u00e9": "tvs-cl-removed",
 	"S\u00e9curit\u00e9": "tvs-cl-security",
@@ -173,6 +178,20 @@ export function renderChangelogMarkdown(text: string): string {
 	return src;
 }
 
+export function parseChangelogHeaderMeta(rawMeta: string): { date: string; title: string } {
+	const clean = String(rawMeta || "").trim();
+	if (!clean) return { date: "", title: "" };
+	const isoMatch = clean.match(/^(\d{4}-\d{2}-\d{2})(?:\s*[—–-]\s*(.+))?$/);
+	if (isoMatch) {
+		return { date: (isoMatch[1] ?? "").trim(), title: (isoMatch[2] ?? "").trim() };
+	}
+	const sepMatch = clean.match(/^(.+?)\s+[—–]\s+(.+)$/);
+	if (sepMatch) {
+		return { date: (sepMatch[1] ?? "").trim(), title: (sepMatch[2] ?? "").trim() };
+	}
+	return { date: clean, title: "" };
+}
+
 export function parseRawChangelogMarkdown(markdownText: string): {
 	introHtml: string;
 	rawItems: RawChangelogItem[];
@@ -184,7 +203,10 @@ export function parseRawChangelogMarkdown(markdownText: string): {
 
 	rawSections.forEach((sec, idx) => {
 		if (idx === 0) {
-			const cleanIntro = sec.replace(/^#\s+Changelog\s*/i, "").trim();
+			const cleanIntro = sec
+				.replace(/<!--[\s\S]*?-->/g, "")
+				.replace(/^#\s+Changelog\s*/im, "")
+				.trim();
 			if (cleanIntro) {
 				introHtml =
 					'<div class="tvs-cl-intro">' +
@@ -198,12 +220,13 @@ export function parseRawChangelogMarkdown(markdownText: string): {
 		const headerLine = (firstLineEnd !== -1 ? sec.substring(0, firstLineEnd) : sec).trim();
 		const bodyContent = (firstLineEnd !== -1 ? sec.substring(firstLineEnd + 1) : "").trim();
 
-		// Match [1.16.8] - 2026-09-16 or [1.16.8] — 2026-09-16 or [Unreleased]
-		const match = headerLine.match(/\[(.*?)\](?:\s*[-—]\s*(.*))?/);
-		const ver = match && match[1] ? match[1] : headerLine;
-		const date = match && match[2] ? match[2] : (ver.toLowerCase().includes("unreleased") ? "Unreleased" : "History");
+		// Match [v1.28.0] - 2026-12-09 — Title, [1.16.8] — 2026-09-16, or [Unreleased]
+		const match = headerLine.match(/\[(.*?)\](?:\s*[-—–]\s*(.*))?/);
+		const ver = match && match[1] ? match[1].trim() : headerLine;
+		const meta = parseChangelogHeaderMeta(match && match[2] ? match[2] : "");
+		const date = meta.date || (ver.toLowerCase().includes("unreleased") ? "Unreleased" : "History");
 
-		rawItems.push({ ver, date, bodyContent });
+		rawItems.push(meta.title ? { ver, date, title: meta.title, bodyContent } : { ver, date, bodyContent });
 	});
 
 	return { introHtml, rawItems };
@@ -321,6 +344,10 @@ export function buildChangelogVersionCard(item: RawChangelogItem): string {
 	const labelVer = isUnreleased ? "⚠️ " + escapeHtml(item.ver) : "🏷️ " + escapeHtml(item.ver);
 	const formattedBody = formatChangelogBody(item.bodyContent);
 
+	const titleHtml = item.title
+		? '<span class="tvs-cl-version-card__title">' + escapeHtml(item.title) + "</span>"
+		: "";
+
 	return (
 		'<div class="tvs-cl-version-card">' +
 		'<div class="tvs-cl-version-card__header">' +
@@ -329,6 +356,7 @@ export function buildChangelogVersionCard(item: RawChangelogItem): string {
 		'">' +
 		labelVer +
 		"</span>" +
+		titleHtml +
 		'<span class="tvs-cl-version-card__date">📅 ' +
 		escapeHtml(item.date) +
 		"</span>" +
@@ -385,11 +413,11 @@ export function filterAndGroupChangelog(
 			const isCatActive =
 				options.activeCats.has(catName) ||
 				(catName === "Ajout\u00e9" && options.activeCats.has("Added")) ||
-				(catName === "Modifi\u00e9" && options.activeCats.has("Changed")) ||
+				((catName === "Modifi\u00e9" || catName === "Am\u00e9lior\u00e9" || catName === "Improved") && options.activeCats.has("Changed")) ||
 				(catName === "Corrig\u00e9" && options.activeCats.has("Fixed")) ||
 				(catName === "Supprim\u00e9" && options.activeCats.has("Removed")) ||
 				(catName === "S\u00e9curit\u00e9" && options.activeCats.has("Security")) ||
-				(hasAllDefaultCats && !["Added", "Changed", "Fixed", "Removed", "Security", "Ajout\u00e9", "Modifi\u00e9", "Corrig\u00e9", "Supprim\u00e9", "S\u00e9curit\u00e9"].includes(catName));
+				(hasAllDefaultCats && !["Added", "Changed", "Improved", "Fixed", "Removed", "Security", "Ajout\u00e9", "Modifi\u00e9", "Am\u00e9lior\u00e9", "Corrig\u00e9", "Supprim\u00e9", "S\u00e9curit\u00e9"].includes(catName));
 
 			if (!isCatActive) return;
 
@@ -406,13 +434,14 @@ export function filterAndGroupChangelog(
 		const newBodyContent = (preamble ? preamble + "\n\n" : "") + catContent;
 
 		if (options.searchQuery) {
-			const fullText = (item.ver + " " + item.date + " " + newBodyContent).toLowerCase();
+			const fullText = (item.ver + " " + item.date + " " + (item.title ?? "") + " " + newBodyContent).toLowerCase();
 			if (!fullText.includes(options.searchQuery.toLowerCase())) return;
 		}
 
 		processedItems.push({
 			ver: item.ver,
 			date: item.date,
+			...(item.title ? { title: item.title } : {}),
 			bodyContent: newBodyContent.trim(),
 		});
 	});

@@ -104,6 +104,38 @@ All notable changes documented here.
 		expect(rawItems[0]?.ver).toBe("Unreleased");
 		expect(rawItems[0]?.date).toBe("Unreleased");
 	});
+
+	test("parses unified FR/EN format with title, HTML marker comment, and standalone voice headers", () => {
+		const md = `<!-- changelog: en -->
+# Changelog
+
+All notable changes.
+
+## [v1.28.0] - 2026-12-09 — Faster sync & cleaner conflicts
+
+### Changed
+
+**Plain** :
+- **Instant conflict review**: clicking the badge opens the diff directly.
+
+**Technical** :
+- \`src/ui/ConflictModal.ts\`: wired metadata diff.
+`;
+		const { introHtml, rawItems } = parseRawChangelogMarkdown(md);
+		expect(introHtml).not.toContain("changelog: en");
+		expect(rawItems).toHaveLength(1);
+		expect(rawItems[0]?.ver).toBe("v1.28.0");
+		expect(rawItems[0]?.date).toBe("2026-12-09");
+		expect(rawItems[0]?.title).toBe("Faster sync & cleaner conflicts");
+
+		const plain = filterChangelogCatBody(rawItems[0]!.bodyContent, "plain");
+		expect(plain).toContain("Instant conflict review");
+		expect(plain).not.toContain("ConflictModal.ts");
+
+		const tech = filterChangelogCatBody(rawItems[0]!.bodyContent, "tech");
+		expect(tech).toContain("ConflictModal.ts");
+		expect(tech).not.toContain("Instant conflict review");
+	});
 });
 
 describe("parseChangelogVoiceBlocks & filterChangelogCatBody", () => {

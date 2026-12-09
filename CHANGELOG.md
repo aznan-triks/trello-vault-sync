@@ -1,23 +1,26 @@
+<!-- changelog: en -->
 # Changelog
 
 All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.27.0] — 2026-12-06
+## [1.27.0] - 2026-12-06 — Audit Report Automation, Conflict Diff & Per-Folder Undo
 
 ### Added
 
-- **Plain:** **Link report auto-check & match linking** — Processed items are automatically ticked `[x]` in the link report (`auditReportAutoCheck`), and *"Link matching cards and notes from the link report"* pairs similar orphans and unlinked notes without creating duplicates.
-  **Technical:** `checkReportKeys`/`matchReportOrphansAndNotes` (`core/auditReportSelection.ts`), `scoreTitleMatch` (`core/similarity.ts`), `linkMatchesFromAuditReport` (`commands/auditReportCreateCommand.ts`).
-- **Plain:** **Move misplaced notes in one pass** — *"Move misplaced notes to their card's folder"* lists linked notes outside their card's mapped folder and moves selected ones (undoable via history, with subfolder support via `locationAllowSubfolders`).
-  **Technical:** `core/locationPlan.ts`, `features/fixLocations.ts`, `auditCommands.fixMisplacedNotes` (`fix-misplaced-notes`).
-- **Plain:** **Clickable conflict review & metadata diff** — Clicking the conflict badge in the sidebar or status bar opens *"Review unresolved conflicts"*, and the conflict dialog now shows title, due date, and label differences above the body diff.
-  **Technical:** `lastRunConflictPaths` tracking (`main.ts`, `syncCommands.ts`, `syncVault`/`syncFolder`), `noteCommands.reviewConflicts`, and `ConflictMetadataDiff` (`ui/ConflictModal.ts`).
-- **Plain:** **Per-folder undo & filterable bulk pickers** — *"Undo the last sync for a folder"* reverts only writes inside one folder, and multi-select/undo modals now offer live search, selection counts, and *Select all / Deselect all*.
-  **Technical:** `foldersInRun`/`actionMatchesFolder` (`core/syncHistory.ts`), `undoRunForFolder` (`features/rollback.ts`), `renderFilterableSelectionList` (`ui/MultiSelectPickerModal.ts`, `ui/SyncActionPickerModal.ts`).
-- **Plain:** **Card shortcuts, due presets, log filters & JSON settings backup** — Added *"Open this note's card on Trello"* and *"Copy this note's Trello card URL"* commands, Card View *Copy URL* and *Today / Tomorrow / +1 week* due presets (`quickDueHour`), sidebar last-sync badge, *All / Issues / Writes* log filters + *Copy log*, and JSON settings export/import (credentials stripped by default and preserved on import).
-  **Technical:** `noteCommands.openActiveCardOnTrello`/`copyActiveCardUrl`, `duePresetInputValue` (`core/cardViewModel.ts`), `filterJournalEntries`/`formatJournalForCopy` (`core/journal.ts`), `core/settingsTransfer.ts`, `ui/SettingsTransferModal.ts`.
+**Plain** :
+- **Link report auto-check & match linking**: processed items tick automatically in the link report, and a new command pairs matching orphan cards and unlinked notes without creating duplicates.
+- **Move misplaced notes in one pass**: list linked notes outside their card's mapped folder and move selected ones with undo support.
+- **Clickable conflict review & per-folder undo**: clicking the conflict badge opens a metadata + body diff, and you can undo the last sync for a single folder with filterable bulk pickers.
+- **Card shortcuts, due presets, log filters & JSON backup**: open or copy a note's Trello URL, set due date presets, filter/copy sync logs, and export or import settings safely without credentials.
+
+**Technical** :
+- `core/auditReportSelection.ts`, `core/similarity.ts`, `commands/auditReportCreateCommand.ts`: `checkReportKeys`, `matchReportOrphansAndNotes`, `scoreTitleMatch`, `linkMatchesFromAuditReport`, and `auditReportAutoCheck`.
+- `core/locationPlan.ts`, `features/fixLocations.ts`: `auditCommands.fixMisplacedNotes` (`fix-misplaced-notes`) with `locationAllowSubfolders`.
+- `main.ts`, `syncCommands.ts`, `ui/ConflictModal.ts`: `lastRunConflictPaths` tracking, `noteCommands.reviewConflicts`, and `ConflictMetadataDiff`.
+- `core/syncHistory.ts`, `features/rollback.ts`, `ui/MultiSelectPickerModal.ts`, `ui/SyncActionPickerModal.ts`: `foldersInRun`, `actionMatchesFolder`, `undoRunForFolder`, and `renderFilterableSelectionList`.
+- `core/cardViewModel.ts`, `core/journal.ts`, `core/settingsTransfer.ts`, `ui/SettingsTransferModal.ts`: card URL commands, `duePresetInputValue` (`quickDueHour`), `filterJournalEntries`/`formatJournalForCopy`, and credential-stripped JSON settings transfer.
 
 ## [1.26.1] — 2026-12-06
 
