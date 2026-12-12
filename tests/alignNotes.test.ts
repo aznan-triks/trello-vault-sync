@@ -124,7 +124,7 @@ trello_members:
 trello_custom_fields:
   Priority: "High"
 banner: "${trelloCover}"
-author: "Trois"
+author: "Alex"
 rating: 5
 ---
 
@@ -150,7 +150,7 @@ Body content`,
 		expect(updated?.banner).toBeUndefined();
 
 		// User frontmatter and card ref strictly preserved
-		expect(updated?.author).toBe("Trois");
+		expect(updated?.author).toBe("Alex");
 		expect(updated?.rating).toBe(5);
 		expect(updated?.trello_board_card_id).toBe("b1;c1");
 	});

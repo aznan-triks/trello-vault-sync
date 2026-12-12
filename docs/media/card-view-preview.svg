@@ -110,7 +110,7 @@
     <!-- Quick Action / Status -->
     <rect x="14" y="264" width="272" height="1" fill="#383844" />
     <text x="14" y="284" class="text-muted">Activity</text>
-    <text x="14" y="304" class="text-body">💬 <tspan fill="#94a3b8">Trois:</tspan> Updated leyline alignment specs.</text>
+    <text x="14" y="304" class="text-body">💬 <tspan fill="#94a3b8">Alex:</tspan> Updated leyline alignment specs.</text>
 
     <!-- Live indicator -->
     <circle cx="22" cy="344" r="4" fill="#10b981" />

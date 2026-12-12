@@ -100,7 +100,7 @@ describe("Empirical Challenger: isTrelloUrl Stress Harness", () => {
 				"javascript:alert('xss')",
 				"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
 				"blob:https://trello.com/12345",
-				"file:///C:/Users/Trois/cover.jpg",
+				"file:///C:/Users/Example/cover.jpg",
 				"custom-protocol://trello.com",
 			];
 			for (const url of malformed) {
@@ -123,8 +123,8 @@ describe("Empirical Challenger: isTrelloUrl Stress Harness", () => {
 	describe("Local Windows Paths and Obsidian Wikilinks", () => {
 		test("rejects local Windows paths (absolute, drive letter, UNC, relative)", () => {
 			const paths = [
-				"C:\\Users\\Trois\\Pictures\\cover.jpg",
-				"C:/Users/Trois/Pictures/cover.jpg",
+				"C:\\Users\\Example\\Pictures\\cover.jpg",
+				"C:/Users/Example/Pictures/cover.jpg",
 				"D:\\banners\\cover.png",
 				"\\\\server\\share\\cover.jpg",
 				"..\\assets\\banner.png",
@@ -385,7 +385,7 @@ describe("Empirical Challenger: detectStaleChanges Combinatorial & Purity Stress
 
 	test("verification of absent keys: frontmatter with disjoint keys produces zero removals", () => {
 		const disjointFrontmatter = {
-			author: "Trois",
+			author: "Alex",
 			title: "Notes on Architecture",
 			created_at: "2026-10-18",
 			rating: 10,

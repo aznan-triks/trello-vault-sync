@@ -754,7 +754,7 @@ describe("detectStaleChanges - Boundary & Corner Cases", () => {
 		const frontmatter = {
 			trello_board_card_id: "b1;c1",
 			trello_due: "2026-10-31",
-			author: "Trois",
+			author: "Alex",
 			rating: 5,
 			pinned: true,
 			tags: ["personal"],

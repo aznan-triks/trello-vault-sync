@@ -659,7 +659,7 @@ describe("Tier 2: Boundary & Corner Cases", () => {
 		const vault = new E2EFakeVault({
 			"task.md": {
 				content:
-					'---\ntrello_board_card_id: "b1;c1"\ntrello_due: "2026-10-31"\nauthor: "Trois"\nrating: 5\npinned: true\ntags:\n  - "personal"\n---\n\nBody text',
+					'---\ntrello_board_card_id: "b1;c1"\ntrello_due: "2026-10-31"\nauthor: "Alex"\nrating: 5\npinned: true\ntags:\n  - "personal"\n---\n\nBody text',
 			},
 		});
 
@@ -667,7 +667,7 @@ describe("Tier 2: Boundary & Corner Cases", () => {
 
 		const updated = vault.readFrontmatter(vault.note("task.md"));
 		expect(updated?.trello_due).toBeUndefined();
-		expect(updated?.author).toBe("Trois");
+		expect(updated?.author).toBe("Alex");
 		expect(updated?.rating).toBe(5);
 		expect(updated?.pinned).toBe(true);
 		expect(updated?.tags).toEqual(["personal"]);
