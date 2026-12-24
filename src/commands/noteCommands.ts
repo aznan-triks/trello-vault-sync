@@ -3,7 +3,7 @@ import type { NoteHandle } from "../obsidian/gateway";
 import type { CommandContext } from "./context";
 import { boardIdsForNote } from "./boardPick";
 import { withHistoryRecording } from "./syncHistoryHelper";
-import { cardLink } from "../core/cardViewModel";
+import { trelloCardUrl } from "../core/cardViewModel";
 import { formatDueRef, parseDueRef } from "../core/dueRef";
 import { errorMessage } from "../core/errorMessage";
 import { parseLabelsRef, sameLabelSet } from "../core/labelRef";
@@ -271,7 +271,7 @@ export function openActiveCardOnTrello(ctx: CommandContext): void {
 		new Notice("Not linked to a Trello card.");
 		return;
 	}
-	const url = cardLink(`https://trello.com/c/${encodeURIComponent(ref.cardId)}`, ctx.settings.cardView.openLinksIn);
+	const url = trelloCardUrl(ref.cardId, ctx.settings.cardView.openLinksIn);
 	window.open(url, "_blank", "noopener");
 }
 
@@ -284,7 +284,7 @@ export function copyActiveCardUrl(ctx: CommandContext): void {
 		new Notice("Not linked to a Trello card.");
 		return;
 	}
-	const url = `https://trello.com/c/${encodeURIComponent(ref.cardId)}`;
+	const url = trelloCardUrl(ref.cardId, "browser");
 	void navigator.clipboard?.writeText(url).then(
 		() => new Notice("Trello card URL copied to clipboard."),
 		() => new Notice("Could not copy Trello card URL to clipboard."),

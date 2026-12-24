@@ -52,12 +52,21 @@ async function linkAudit(ctx: CommandContext, onlyBoardId: string): Promise<void
 					mappings: settings.mappings,
 					orphanCardScope: settings.orphanCardScope,
 					phantomNoteScope: settings.phantomNoteScope,
+					allowSubfolders: settings.locationAllowSubfolders,
 				}
 			: undefined;
 		const result = await auditLinks(
 			ctx.vault,
 			ctx.client(reporter),
-			{ ...ctx.auditOptions("links"), onlyBoardId, creationScopes, mappings: settings.mappings },
+			{
+				...ctx.auditOptions("links"),
+				onlyBoardId,
+				creationScopes,
+				mappings: settings.mappings,
+				allowSubfolders: settings.locationAllowSubfolders,
+				separatorLabelName: settings.separatorLabelName,
+				excludeSeparatorCards: settings.auditExcludeSeparatorCards,
+			},
 			reporter,
 			signal,
 		);

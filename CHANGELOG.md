@@ -5,6 +5,31 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.28.0] - 2026-12-24 — Local Attachment Links, Nested Separators & Sync Polish
+
+### Added
+
+**Plain** :
+- **Local links for downloaded attachments**: when attachment downloads are enabled, remote Trello URLs in `trello_attachments` are now replaced by local vault paths (or wikilinks) once downloaded, and the Card View opens local attachments and covers directly from the vault.
+- **Collision-free attachment names**: two uploaded files sharing the same name on a card are saved with distinct suffixes (`image.png`, `image (2).png`) instead of overwriting each other.
+- **Nested subfolder sections & separator filtering**: choose whether nested subfolders match the first folder or the deepest matching separator, decide where notes without a section land (`bottom` or `before-first`), and exclude separator cards from folder syncs and orphan audits.
+
+**Technical** :
+- `core/attachmentRef.ts`, `settings/types.ts`, `settings/SettingsTab.ts`, `features/attachmentSync.ts`, `features/syncNote.ts`, `ui/CardView.ts`: `preferLocalAttachments` (default `true`), `attachmentsLocalFormat`, `formatLocalLink`, `localAttachmentPath`, and `convergeAttachmentDownloads` ordered before `convergeAttachments`/`convergeCover` with `ensureCardAttachments()` caching.
+- `core/attachmentPath.ts`, `features/attachmentDownload.ts`: `planCardAttachmentPaths()` for case-insensitive per-card upload deduplication preserving extensions and dotfiles.
+- `core/sections.ts`, `core/phantomCardDestination.ts`, `core/boardResolve.ts`, `features/syncFolder.ts`, `features/auditLinks.ts`, `commands/auditReportCreateCommand.ts`, `commands/createNoteCommand.ts`, `settings/tabs/mappingsTab.ts`, `settings/tabs/creationTab.ts`: `sectionSubfolderDepth`, `sectionUnsectionedPlacement`, `auditExcludeSeparatorCards`, `syncExcludeSeparatorCards`, and `findMappingForFolder`.
+
+### Fixed
+
+**Plain** :
+- **Custom card reference key in cleanup**: note cleanup and alignment now respect a renamed card-reference frontmatter key.
+- **Accurate download setting description**: clarified that downloaded binary attachments are not removed by *Undo the last sync*.
+- **Sidebar search, live redraws & Trello client hardening**: sidebar filtering now searches command descriptions, unrelated file changes no longer trigger active-note refreshes, `Retry-After` headers are matched case-insensitively (ignoring blank values), and `requestTimeoutMs: 0` disables timeouts cleanly.
+
+**Technical** :
+- `core/staleProperties.ts`, `features/alignNotes.ts`, `commands/alignCommand.ts`, `features/syncNote.ts`, `main.ts`: wired `cardRefFrontmatterKey` through `AlignSettings` and `NoteSyncOptions`; logged redacted errors in `convergeCover`.
+- `features/syncFolder.ts`, `features/syncVault.ts`, `features/attachmentSync.ts`, `core/cardViewModel.ts`, `commands/noteCommands.ts`, `ui/SidebarView.ts`, `trello/client.ts`: reused `attachmentsCardIndex`, added per-run `shortLinkCache`, extracted `formatLocalInputDate()`/`trelloCardUrl()`, reused `this.parse<T>()`, guarded `AbortSignal.timeout`, and scoped `metadataCache.on("changed")` to the active note.
+
 ## [1.27.0] - 2026-12-06 — Audit Report Automation, Conflict Diff & Per-Folder Undo
 
 ### Added

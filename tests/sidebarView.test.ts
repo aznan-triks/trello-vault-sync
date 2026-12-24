@@ -590,4 +590,55 @@ describe("SidebarView", () => {
 		writesBtn?.trigger("click");
 		expect(content.querySelectorAll(".tvs-panel__row")).toHaveLength(1);
 	});
+
+	test("search filter matches command descriptions as well as names and ids", async () => {
+		const ctx = fakeContext();
+		const view = new SidebarView({} as never, ctx);
+		await view.onOpen();
+
+		const content = (view as unknown as { contentEl: FakeElement }).contentEl;
+		const searchInput = content.querySelector(".tvs-sidebar__search-input");
+		expect(searchInput).not.toBeNull();
+		if (!searchInput) return;
+
+		// Phrase that appears only in copy-card-url's description, not its name or id.
+		searchInput.value = "clipboard";
+		searchInput.trigger("input");
+
+		const filtered = content.querySelectorAll(".tvs-sidebar__action");
+		expect(filtered.length).toBeGreaterThanOrEqual(1);
+		expect(filtered.some((el) => el.getAttribute("aria-label")?.includes("clipboard"))).toBe(true);
+	});
+
+	test("metadataCache changed ignores unrelated files and refreshes only for the active note", async () => {
+		const handlers = new Map<string, (file?: { path: string }) => void>();
+		const vault = new FakeVault({ "Notes/Active.md": { content: "hi" } });
+		const ctx = fakeContext({
+			vault,
+			app: {
+				setting: { open: vi.fn(), openTabById: vi.fn() },
+				workspace: {
+					on: vi.fn(),
+					getActiveFile: () => ({ path: "Notes/Active.md", extension: "md" }),
+				},
+				metadataCache: {
+					on: vi.fn((event: string, cb: (file?: { path: string }) => void) => {
+						handlers.set(event, cb);
+						return {};
+					}),
+				},
+			} as unknown as CommandContext["app"],
+		});
+		const view = new SidebarView({} as never, ctx);
+		await view.onOpen();
+
+		const noteSpy = vi.spyOn(vault, "noteAt");
+		const onChanged = handlers.get("changed");
+		expect(onChanged).toBeDefined();
+		onChanged?.({ path: "Notes/Other.md" });
+		expect(noteSpy).not.toHaveBeenCalled();
+
+		onChanged?.({ path: "Notes/Active.md" });
+		expect(noteSpy).toHaveBeenCalledWith("Notes/Active.md");
+	});
 });

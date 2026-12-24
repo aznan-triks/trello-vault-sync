@@ -4,12 +4,15 @@ import {
 	DEFAULT_CARD_VIEW_SETTINGS,
 	cardLink,
 	checklistProgress,
+	duePresetInputValue,
 	dueState,
+	dueToInputValue,
 	lostOnBoardMove,
 	normalizeCardViewSettings,
 	normalizeSectionOrder,
 	sectionOverride,
 	setSectionOverride,
+	trelloCardUrl,
 	type CardViewSection,
 	visibleSections,
 } from "../src/core/cardViewModel";
@@ -39,6 +42,20 @@ describe("cardViewModel", () => {
 	test("cardLink opens in the desktop app with trello://", () => {
 		expect(cardLink("https://trello.com/c/x", "browser")).toBe("https://trello.com/c/x");
 		expect(cardLink("https://trello.com/c/x", "desktop-app")).toBe("trello://trello.com/c/x");
+	});
+
+	test("trelloCardUrl builds and encodes card URLs for browser and desktop-app", () => {
+		expect(trelloCardUrl("abc123", "browser")).toBe("https://trello.com/c/abc123");
+		expect(trelloCardUrl("abc123", "desktop-app")).toBe("trello://trello.com/c/abc123");
+		expect(trelloCardUrl("a/b c", "browser")).toBe("https://trello.com/c/a%2Fb%20c");
+	});
+
+	test("dueToInputValue and duePresetInputValue share local YYYY-MM-DDTHH:mm formatting", () => {
+		expect(dueToInputValue(null)).toBe("");
+		expect(dueToInputValue("not-a-date")).toBe("");
+		const sample = new Date(2026, 4, 7, 9, 5, 0);
+		expect(dueToInputValue(sample.toISOString())).toBe("2026-05-07T09:05");
+		expect(duePresetInputValue("tomorrow", new Date(2026, 4, 7, 10, 0, 0), 18)).toBe("2026-05-08T18:00");
 	});
 });
 

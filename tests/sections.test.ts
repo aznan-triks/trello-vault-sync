@@ -233,7 +233,7 @@ describe("insertCard — a created card that is itself a separator", () => {
 });
 
 describe("sectionRulesFrom", () => {
-	const settings = { separatorLabelName: " Separator ", separatorPlacement: "first", sectionSource: "subfolder", sectionFrontmatterKey: "k" } as const;
+		const settings = { separatorLabelName: " Separator ", separatorPlacement: "first", sectionSource: "subfolder", sectionFrontmatterKey: "k" } as const;
 
 	test("empty label: the feature is off", () => {
 		expect(sectionRulesFrom({ ...settings, separatorLabelName: "  " })).toBeNull();
@@ -241,6 +241,190 @@ describe("sectionRulesFrom", () => {
 
 	test("a label: the rules, label trimmed", () => {
 		expect(sectionRulesFrom(settings)).toEqual({ labelName: "Separator", placement: "first", source: "subfolder", frontmatterKey: "k" });
+	});
+
+	test("forwards optional subfolderDepth and unsectionedPlacement when provided", () => {
+		expect(
+			sectionRulesFrom({
+				...settings,
+				sectionSubfolderDepth: "deepest",
+				sectionUnsectionedPlacement: "before-first",
+			}),
+		).toEqual({
+			labelName: "Separator",
+			placement: "first",
+			source: "subfolder",
+			frontmatterKey: "k",
+			subfolderDepth: "deepest",
+			unsectionedPlacement: "before-first",
+		});
+	});
+});
+
+describe("sectionOfNote & sectionTarget — multi-level subfolderDepth", () => {
+	const sections = splitSections(
+		[sep("Lieux", 10), item("a", 20), sep("Pays", 30), item("b", 40), sep("Villes", 50)],
+		isSep,
+	);
+	const deepRules: SectionRules = {
+		labelName: SEP_LABEL,
+		placement: "last",
+		source: "auto",
+		frontmatterKey: DEFAULT_SECTION_KEY,
+		subfolderDepth: "deepest",
+	};
+
+	test("deepest: picks the deepest matching separator (Pays before Lieux)", () => {
+		expect(sectionOfNote("WoT/20_Monde/Lieux/Pays/Orotreia.md", "WoT/20_Monde", {}, deepRules)).toBe("Pays");
+		expect(sectionTarget(sections, "WoT/20_Monde/Lieux/Pays/Orotreia.md", "WoT/20_Monde", {}, deepRules)).toEqual({
+			pos: 45,
+			section: "Pays",
+			missing: null,
+		});
+	});
+
+	test("deepest: falls back up the folder chain when the deepest subfolder has no separator", () => {
+		expect(
+			sectionTarget(sections, "WoT/20_Monde/Lieux/Regions/Vallee.md", "WoT/20_Monde", {}, deepRules),
+		).toEqual({
+			pos: 25,
+			section: "Lieux",
+			missing: null,
+		});
+	});
+
+	test("deepest: 3+ levels deep still falls back to shallowest existing separator", () => {
+		expect(
+			sectionTarget(sections, "WoT/20_Monde/Lieux/Continents/Sud/Archipel/Ile.md", "WoT/20_Monde", {}, deepRules),
+		).toEqual({
+			pos: 25,
+			section: "Lieux",
+			missing: null,
+		});
+	});
+
+	test("deepest: frontmatter trello_section still wins when source is auto or frontmatter", () => {
+		expect(
+			sectionTarget(
+				sections,
+				"WoT/20_Monde/Lieux/Pays/Orotreia.md",
+				"WoT/20_Monde",
+				{ [DEFAULT_SECTION_KEY]: "Villes" },
+				deepRules,
+			),
+		).toEqual({ pos: "bottom", section: "Villes", missing: null });
+		expect(
+			sectionTarget(
+				sections,
+				"WoT/20_Monde/Lieux/Pays/Orotreia.md",
+				"WoT/20_Monde",
+				{ [DEFAULT_SECTION_KEY]: "Villes" },
+				{ ...deepRules, source: "frontmatter" },
+			),
+		).toEqual({ pos: "bottom", section: "Villes", missing: null });
+	});
+
+	test("deepest: source=subfolder ignores frontmatter", () => {
+		expect(
+			sectionTarget(
+				sections,
+				"WoT/20_Monde/Lieux/Pays/Orotreia.md",
+				"WoT/20_Monde",
+				{ [DEFAULT_SECTION_KEY]: "Villes" },
+				{ ...deepRules, source: "subfolder" },
+			),
+		).toEqual({ pos: 45, section: "Pays", missing: null });
+	});
+
+	test("deepest: when no subfolder in chain matches any separator, reports deepest missing separator", () => {
+		expect(
+			sectionTarget(sections, "WoT/20_Monde/Unknown1/Unknown2/Note.md", "WoT/20_Monde", {}, deepRules),
+		).toEqual({ pos: "bottom", section: null, missing: "Unknown2" });
+	});
+
+	test("first (default): still checks only the first-level subfolder", () => {
+		const onlyPays = splitSections([sep("Pays", 10), item("b", 20)], isSep);
+		expect(
+			sectionTarget(onlyPays, "WoT/20_Monde/Lieux/Pays/Orotreia.md", "WoT/20_Monde", {}, RULES),
+		).toEqual({ pos: "bottom", section: null, missing: "Lieux" });
+	});
+});
+
+describe("sectionTarget — unsectionedPlacement (before-first vs bottom)", () => {
+	const beforeRules: SectionRules = {
+		labelName: SEP_LABEL,
+		placement: "last",
+		source: "auto",
+		frontmatterKey: DEFAULT_SECTION_KEY,
+		unsectionedPlacement: "before-first",
+	};
+
+	test("before-first with no existing cards before the first separator returns top", () => {
+		const sections = splitSections([sep("Factions", 100), item("a", 200), sep("Guilds", 300)], isSep);
+		expect(sectionTarget(sections, "WoT/50_Groupes/Aliksarides.md", "WoT/50_Groupes", {}, beforeRules)).toEqual({
+			pos: "top",
+			section: null,
+			missing: null,
+		});
+	});
+
+	test("before-first with existing cards before the first separator respects placement=last vs first", () => {
+		const sections = splitSections([item("Lead", 20), sep("Factions", 100), item("a", 200)], isSep);
+		expect(sectionTarget(sections, "WoT/50_Groupes/Aliksarides.md", "WoT/50_Groupes", {}, beforeRules)).toEqual({
+			pos: 60,
+			section: null,
+			missing: null,
+		});
+		expect(
+			sectionTarget(
+				sections,
+				"WoT/50_Groupes/Aliksarides.md",
+				"WoT/50_Groupes",
+				{},
+				{ ...beforeRules, placement: "first" },
+			),
+		).toEqual({
+			pos: "top",
+			section: null,
+			missing: null,
+		});
+	});
+
+	test("before-first falls back to bottom when the list has no separators at all", () => {
+		const noSeps = splitSections([item("a", 100), item("b", 200)], isSep);
+		expect(sectionTarget(noSeps, "WoT/50_Groupes/Aliksarides.md", "WoT/50_Groupes", {}, beforeRules)).toEqual({
+			pos: "bottom",
+			section: null,
+			missing: null,
+		});
+		expect(sectionTarget([], "WoT/50_Groupes/Aliksarides.md", "WoT/50_Groupes", {}, beforeRules)).toEqual({
+			pos: "bottom",
+			section: null,
+			missing: null,
+		});
+	});
+
+	test("before-first still sends missing named sections to bottom with missing reported", () => {
+		const sections = splitSections([sep("Factions", 100), item("a", 200)], isSep);
+		expect(sectionTarget(sections, "WoT/50_Groupes/Unknown/X.md", "WoT/50_Groupes", {}, beforeRules)).toEqual({
+			pos: "bottom",
+			section: null,
+			missing: "Unknown",
+		});
+	});
+
+	test("insertCard files a card returned from top before the first separator for subsequent placements", () => {
+		const sections = splitSections([sep("Factions", 100), item("a", 200)], isSep);
+		insertCard(sections, item("Aliksarides", 50), isSep);
+		expect(sections.map((s) => [s.separator?.name ?? null, names(s.cards)])).toEqual([
+			[null, ["Aliksarides"]],
+			["Factions", ["a"]],
+		]);
+		expect(sectionTarget(sections, "WoT/50_Groupes/Second.md", "WoT/50_Groupes", {}, beforeRules)).toEqual({
+			pos: 75,
+			section: null,
+			missing: null,
+		});
 	});
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { resolveAttachmentPath } from "../src/core/attachmentPath";
+import { planCardAttachmentPaths, resolveAttachmentPath } from "../src/core/attachmentPath";
 
 describe("resolveAttachmentPath", () => {
 	test("note-folder mode: joins the note's own folder", () => {
@@ -54,5 +54,57 @@ describe("resolveAttachmentPath", () => {
 	test("sanitizes a reserved Windows device base name", () => {
 		const result = resolveAttachmentPath("CON", { destination: "note-folder", noteFolder: "Attachments", globalFolder: "" });
 		expect(result).toEqual({ ok: true, path: "Attachments/_CON" });
+	});
+});
+
+describe("planCardAttachmentPaths", () => {
+	const dest = { destination: "global-folder" as const, noteFolder: "", globalFolder: "Attachments" };
+
+	test("keeps unique upload names unchanged and skips non-upload links", () => {
+		const planned = planCardAttachmentPaths(
+			[
+				{ id: "a1", name: "photo.jpg", isUpload: true },
+				{ id: "a2", name: "link.jpg", isUpload: false },
+				{ id: "a3", name: "notes.pdf", isUpload: true },
+			],
+			dest,
+		);
+		expect(planned.get("a1")).toEqual({ ok: true, path: "Attachments/photo.jpg" });
+		expect(planned.has("a2")).toBe(false);
+		expect(planned.get("a3")).toEqual({ ok: true, path: "Attachments/notes.pdf" });
+	});
+
+	test("adds case-insensitive suffixes preserving extensions for duplicate uploads on the same card", () => {
+		const planned = planCardAttachmentPaths(
+			[
+				{ id: "a1", name: "image.png", isUpload: true },
+				{ id: "a2", name: "Image.png", isUpload: true },
+				{ id: "a3", name: "IMAGE.png", isUpload: true },
+			],
+			dest,
+		);
+		expect(planned.get("a1")).toEqual({ ok: true, path: "Attachments/image.png" });
+		expect(planned.get("a2")).toEqual({ ok: true, path: "Attachments/Image (2).png" });
+		expect(planned.get("a3")).toEqual({ ok: true, path: "Attachments/IMAGE (3).png" });
+	});
+
+	test("keeps leading-dot dotfiles intact when suffixing duplicates", () => {
+		const planned = planCardAttachmentPaths(
+			[
+				{ id: "a1", name: ".env", isUpload: true },
+				{ id: "a2", name: ".env", isUpload: true },
+			],
+			{ destination: "note-folder", noteFolder: "", globalFolder: "" },
+		);
+		expect(planned.get("a1")).toEqual({ ok: true, path: ".env" });
+		expect(planned.get("a2")).toEqual({ ok: true, path: ".env (2)" });
+	});
+
+	test("records error results when global-folder is empty", () => {
+		const planned = planCardAttachmentPaths(
+			[{ id: "a1", name: "file.txt", isUpload: true }],
+			{ destination: "global-folder", noteFolder: "x", globalFolder: "" },
+		);
+		expect(planned.get("a1")).toEqual({ ok: false, reason: "Attachment download folder is not set." });
 	});
 });

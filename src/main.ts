@@ -358,6 +358,7 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 			syncLinkedCards: this.settings.syncLinkedCards,
 			attachmentsFrontmatterKey: this.settings.attachmentsFrontmatterKey,
 			linkedCardsFrontmatterKey: this.settings.linkedCardsFrontmatterKey,
+			cardRefFrontmatterKey: this.settings.cardRefFrontmatterKey,
 			syncChecklists: this.settings.syncChecklists,
 			checklistHeading: this.settings.checklistHeading,
 			syncCardCover: this.settings.syncCardCover,
@@ -370,6 +371,8 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 			customFieldsFrontmatterKey: this.settings.customFieldsFrontmatterKey,
 			fetchCardDetailsWithCards: this.settings.fetchCardDetailsWithCards,
 			downloadAttachments: this.settings.downloadAttachments,
+			preferLocalAttachments: this.settings.preferLocalAttachments,
+			attachmentsLocalFormat: this.settings.attachmentsLocalFormat,
 			attachmentsDestination: this.settings.attachmentsDestination,
 			attachmentsFolder: this.settings.attachmentsFolder,
 			attachmentsDownloadScope: this.settings.attachmentsDownloadScope,
@@ -445,6 +448,8 @@ export default class TrelloVaultSyncPlugin extends Plugin implements CommandCont
 			allowCreate: this.settings.allowCreate,
 			allowCreateCards: this.settings.allowCreateCards,
 			sections: sectionRulesFrom(this.settings),
+			separatorLabelName: this.settings.separatorLabelName,
+			excludeSeparatorCards: this.settings.syncExcludeSeparatorCards,
 			historyCardNames: new Set([
 				...Object.values(this.ignoredCards).map((c) => c.name),
 				...this.history.flatMap((run) =>

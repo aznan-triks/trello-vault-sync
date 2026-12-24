@@ -9,6 +9,7 @@ import {
 } from "../core/auditReport";
 import { filterOrphanCardsByScope, type MappingLookup, type OrphanCardScope } from "../core/orphanCardDestination";
 import { isUnlinkedNoteInScope, type PhantomNoteScope } from "../core/phantomCardDestination";
+import { isSeparatorCard } from "../core/sections";
 import { silentReporter, type CardRefStore, type Reporter, type VaultGateway } from "../obsidian/gateway";
 import type { TrelloClient } from "../trello/client";
 import { auditBoards, boardQualifier, requireReportNote, type AuditOptions } from "./auditShared";
@@ -25,10 +26,17 @@ export interface LinkAuditOptions extends AuditOptions {
 	 */
 	/** The folder mappings, to tell which board a note without a board prefix belongs to. */
 	mappings?: readonly MappingLookup[];
+	/** When true (default), notes inside subfolders of a mapped folder count as mapped for board lookup and scope filtering. */
+	allowSubfolders?: boolean;
+	/** Label marking separator cards; when non-empty and `excludeSeparatorCards` is not false, separator cards are omitted from orphan cards. */
+	separatorLabelName?: string;
+	/** Defaults to true when `separatorLabelName` is non-empty. */
+	excludeSeparatorCards?: boolean;
 	creationScopes?: {
 		mappings: readonly MappingLookup[];
 		orphanCardScope: OrphanCardScope;
 		phantomNoteScope: PhantomNoteScope;
+		allowSubfolders?: boolean;
 	};
 }
 
@@ -59,8 +67,9 @@ export async function auditLinks(
 	const boardSettings = { boardId: options.boardId, boards: options.boards ?? [] };
 	// A note without a board prefix is first judged on the board of its folder's mapping, then on the default board.
 	const mappings = options.mappings ?? [];
+	const allowSubfolders = options.allowSubfolders ?? true;
 	const phantomBoard = (ref: CardRef, folder: string) =>
-		ref.boardId === null ? (boardForFolder(folder, { ...boardSettings, mappings }) ?? boardForRef(ref, boardSettings)) : boardForRef(ref, boardSettings);
+		ref.boardId === null ? (boardForFolder(folder, { ...boardSettings, mappings }, allowSubfolders) ?? boardForRef(ref, boardSettings)) : boardForRef(ref, boardSettings);
 
 	const notes = vault.listNotes(options.scope, options.excludedFolders);
 	reporter.setTotal(notes.length);
@@ -86,8 +95,15 @@ export async function auditLinks(
 	}
 
 	const scopes = options.creationScopes;
+	const separatorLabel = (options.separatorLabelName ?? "").trim();
+	const skipSeparators = separatorLabel !== "" && options.excludeSeparatorCards !== false;
 	const allOrphans = cards.filter(
-		(card) => !linkedCardIds.has(card.id) && !card.closed && !options.ignoredCardIds?.has(card.id) && (only === undefined || card.idBoard === only),
+		(card) =>
+			!linkedCardIds.has(card.id) &&
+			!card.closed &&
+			!options.ignoredCardIds?.has(card.id) &&
+			!(skipSeparators && isSeparatorCard(card, separatorLabel)) &&
+			(only === undefined || card.idBoard === only),
 	);
 	const orphanCards: ReportCard[] = (
 		scopes ? filterOrphanCardsByScope(allOrphans, scopes.mappings, scopes.orphanCardScope) : allOrphans
@@ -99,8 +115,9 @@ export async function auditLinks(
 	}));
 
 	const mappedFolders = new Set(scopes?.mappings.map((mapping) => mapping.folder));
+	const scopeAllowSubfolders = scopes?.allowSubfolders ?? allowSubfolders;
 	const reportedUnlinked = scopes
-		? unlinkedNotes.filter((note) => isUnlinkedNoteInScope(note.folder, scopes.phantomNoteScope, mappedFolders))
+		? unlinkedNotes.filter((note) => isUnlinkedNoteInScope(note.folder, scopes.phantomNoteScope, mappedFolders, scopeAllowSubfolders))
 		: unlinkedNotes;
 
 	const existing = await vault.read(reportNote);

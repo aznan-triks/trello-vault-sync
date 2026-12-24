@@ -128,8 +128,9 @@ export async function alignNotesWithSettings(
 				hasCardRef = false;
 			}
 		}
+		const cardRefKey = ctx.settings.cardRefFrontmatterKey || DEFAULT_CARD_REF_KEY;
 		if (!hasCardRef && frontmatter) {
-			hasCardRef = parseCardRef(frontmatter[DEFAULT_CARD_REF_KEY]) !== null;
+			hasCardRef = parseCardRef(frontmatter[cardRefKey]) !== null;
 		}
 
 		let hasChecklist = false;

@@ -1576,8 +1576,8 @@ export class TrelloVaultSyncSettingsTab extends PluginSettingTab implements Sett
 			.setDesc(
 				"⚠️ Writes binary files into the vault: downloads each uploaded (non-link) attachment to the " +
 					"chosen destination below. Off by default. An attachment already present under the same name " +
-					"and byte size is never re-downloaded. If Sync history (Sync history section) is on, a run " +
-					"that downloads files can be undone from \"Undo the last sync\".",
+					"and byte size is never re-downloaded. Downloaded binary files are not tracked in Sync history " +
+					"and are not removed by \"Undo the last sync\".",
 			)
 			.addToggle((toggle) =>
 				toggle.setValue(this.plugin.settings.downloadAttachments).onChange((value) => {
@@ -1630,6 +1630,34 @@ export class TrelloVaultSyncSettingsTab extends PluginSettingTab implements Sett
 							});
 						new VaultPathSuggest(this.app, text.inputEl, () => this.folderCandidates());
 					}), "attachmentsFolder");
+			}
+
+			this.track(new Setting(root)
+				.setName("Replace attachment links with local files")
+				.setDesc(
+					"On by default while downloads are enabled — replaces remote Trello URLs in the Attachments " +
+						"frontmatter key with the downloaded file's local link. Falls back to the remote URL when a file is not present locally.",
+				)
+				.addToggle((toggle) =>
+					toggle.setValue(this.plugin.settings.preferLocalAttachments).onChange((value) => {
+						this.plugin.settings.preferLocalAttachments = value;
+						void this.save();
+						this.display();
+					}),
+				), "preferLocalAttachments");
+
+			if (this.plugin.settings.preferLocalAttachments) {
+				this.track(new Setting(root)
+					.setName("Local attachment format")
+					.setDesc("Link format written into the Attachments frontmatter key when using a local downloaded file.")
+					.addDropdown((dropdown) => {
+						dropdown.addOption("vault-path", "Vault path (e.g. Attachments/spec.pdf)");
+						dropdown.addOption("wikilink", "Wikilink (e.g. [[Attachments/spec.pdf]])");
+						dropdown.setValue(this.plugin.settings.attachmentsLocalFormat).onChange((value) => {
+							this.plugin.settings.attachmentsLocalFormat = value === "wikilink" ? "wikilink" : "vault-path";
+							void this.save();
+						});
+					}), "attachmentsLocalFormat");
 			}
 		}
 

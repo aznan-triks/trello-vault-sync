@@ -1,8 +1,10 @@
 import {
 	DEFAULT_ATTACHMENTS_KEY,
+	DEFAULT_ATTACHMENTS_LOCAL_FORMAT,
 	DEFAULT_COVER_KEY,
 	DEFAULT_COVER_LOCAL_FORMAT,
 	DEFAULT_LINKED_CARDS_KEY,
+	DEFAULT_PREFER_LOCAL_ATTACHMENTS,
 	DEFAULT_PREFER_LOCAL_COVER,
 	DEFAULT_SYNC_ATTACHMENTS,
 	DEFAULT_SYNC_CARD_COVER,
@@ -10,13 +12,13 @@ import {
 	coverImageUrl,
 	formatAttachmentsRef,
 	formatLinkedCardsRef,
-	formatWikilink,
+	formatLocalLink,
 	parseAttachmentsRef,
 	parseLinkedCardsRef,
 	type CoverLocalFormat,
 } from "../core/attachmentRef";
 import {
-	resolveAttachmentPath,
+	planCardAttachmentPaths,
 	type AttachmentsDestination,
 	type AttachmentsDownloadScope,
 } from "../core/attachmentPath";
@@ -66,6 +68,7 @@ import { NO_CARD_REASON } from "../core/syncTally";
 import {
 	TrelloError,
 	type CardIncludes,
+	type TrelloAttachment,
 	type TrelloCard,
 	type TrelloChecklist,
 	type TrelloClient,
@@ -130,12 +133,20 @@ export interface NoteSyncOptions {
 	coverLocalFormat?: CoverLocalFormat;
 	/** Off by default — downloads uploaded (non-link) attachments into the vault. */
 	downloadAttachments?: boolean;
+	/** On by default when `downloadAttachments` is enabled — replaces remote Trello URLs in `attachmentsFrontmatterKey` with local vault links once present on disk. */
+	preferLocalAttachments?: boolean;
+	/** `undefined` behaves as `DEFAULT_ATTACHMENTS_LOCAL_FORMAT` ("vault-path"). */
+	attachmentsLocalFormat?: CoverLocalFormat;
 	/** `undefined` behaves as `"note-folder"`. */
 	attachmentsDestination?: AttachmentsDestination;
 	/** Required (non-empty) only when `attachmentsDestination` is `"global-folder"`. */
 	attachmentsFolder?: string;
 	/** `"cover-only"` restricts a download run to the card's cover attachment. `undefined` behaves as `"all"`. */
 	attachmentsDownloadScope?: AttachmentsDownloadScope;
+	/** Optional per-run cache mapping card-link shortLinks to full Trello card ids. */
+	shortLinkCache?: Map<string, string>;
+	/** `undefined` behaves as `DEFAULT_CARD_REF_KEY`. */
+	cardRefFrontmatterKey?: string;
 	/**
 	 * Fetches a url's bytes, `null` on failure — only consulted when
 	 * `downloadAttachments` is on. Bundled into options rather than threaded as
@@ -467,18 +478,26 @@ function warnUnlessAborted(signal: AbortSignal | undefined, message: string): vo
 	if (!signal?.aborted) console.warn(message);
 }
 
+/** Returns the card's attachments, fetching them once and caching them on the card object. */
+async function ensureCardAttachments(
+	client: TrelloClient,
+	card: TrelloCard,
+	signal?: AbortSignal,
+): Promise<TrelloAttachment[]> {
+	if (card.attachments) return card.attachments;
+	const attachments = await client.getCardAttachments(card.id, signal);
+	card.attachments = attachments;
+	return attachments;
+}
+
 /**
- * Converges a note's attachment-derived frontmatter (plain urls + linked-card
- * wikilinks) from the card's current attachments. Pull-only, independent of
- * whatever direction was decided for title/body/due — same hook point as
- * `convergeLabelsOnMerge`, runs even when that direction is "skip"/"conflict".
+ * Converges a note's attachment-derived frontmatter (plain urls or local vault
+ * links + linked-card wikilinks) from the card's current attachments. Pull-only,
+ * independent of whatever direction was decided for title/body/due — same hook
+ * point as `convergeLabelsOnMerge`, runs even when that direction is "skip"/"conflict".
  * The attachment list rides the card when it was fetched with them
- * (`cardIncludesFor`), otherwise it costs its own Trello request; either way a
- * failure is treated as best-effort: logged to the console and otherwise ignored, the
- * same non-fatal treatment `resolveLabelIds` already gives an unmatched label
- * name — not reported through `Reporter`/`NoteSyncResult`, so it stays
- * invisible in the progress panel (a known, pre-existing limitation of that
- * console.warn pattern, not something this feature was meant to fix).
+ * (`cardIncludesFor`) or cached by an earlier download/cover step, otherwise it
+ * costs its own Trello request; either way a failure is treated as best-effort.
  */
 async function convergeAttachments(
 	vault: VaultGateway,
@@ -489,11 +508,38 @@ async function convergeAttachments(
 	attachmentsKey: string,
 	linkedCardsKey: string,
 	syncLinkedCards: boolean,
+	localAttachments?: {
+		enabled: boolean;
+		format: CoverLocalFormat;
+		destination: AttachmentsDestination;
+		globalFolder: string;
+	},
+	shortLinkCache?: Map<string, string>,
 	signal?: AbortSignal,
 ): Promise<boolean> {
 	try {
 		if (signal?.aborted) return false;
-		const { urls, linkedCards } = await resolveAttachments(client, card.id, cardIndex, signal, card.attachments);
+		const attachments = await ensureCardAttachments(client, card, signal);
+		const localOptions = localAttachments?.enabled
+			? {
+					format: localAttachments.format,
+					plannedPaths: planCardAttachmentPaths(attachments, {
+						destination: localAttachments.destination,
+						noteFolder: note.folder,
+						globalFolder: localAttachments.globalFolder,
+					}),
+					exists: (path: string) => vault.binarySize(path) !== null,
+				}
+			: undefined;
+		const { urls, linkedCards } = await resolveAttachments(
+			client,
+			card.id,
+			cardIndex,
+			signal,
+			attachments,
+			localOptions,
+			shortLinkCache,
+		);
 		const frontmatter = vault.readFrontmatter(note);
 		const currentUrls = parseAttachmentsRef(frontmatter?.[attachmentsKey]);
 		const currentLinkedCards = syncLinkedCards ? parseLinkedCardsRef(frontmatter?.[linkedCardsKey]) : [];
@@ -669,29 +715,24 @@ async function convergeCover(
 ): Promise<boolean> {
 	let desired: string | null = null;
 	if (options?.preferLocalCover && card.cover?.idAttachment) {
-		let attachments = card.attachments;
-		if (!attachments) {
-			try {
-				attachments = await client.getCardAttachments(card.id, signal);
-				card.attachments = attachments;
-			} catch {
-				attachments = undefined;
-			}
+		let attachments: TrelloAttachment[] | undefined;
+		try {
+			attachments = await ensureCardAttachments(client, card, signal);
+		} catch (error) {
+			warnUnlessAborted(
+				signal,
+				`[trello-vault-sync] Could not load attachments for cover of card "${card.name}" (${card.id}): ${client.redactOwnSecrets(errorMessage(error))}`,
+			);
+			attachments = undefined;
 		}
-		const coverAttachment = attachments?.find((a) => a.id === card.cover?.idAttachment);
-		if (coverAttachment) {
-			const destination = options.attachmentsDestination ?? "note-folder";
-			const globalFolder = options.attachmentsFolder ?? "";
-			const planned = resolveAttachmentPath(coverAttachment.name, {
-				destination,
+		if (attachments) {
+			const planned = planCardAttachmentPaths(attachments, {
+				destination: options.attachmentsDestination ?? "note-folder",
 				noteFolder: note.folder,
-				globalFolder,
-			});
-			if (planned.ok && vault.binarySize(planned.path) !== null) {
-				desired =
-					options.coverLocalFormat === "wikilink"
-						? formatWikilink(planned.path)
-						: planned.path;
+				globalFolder: options.attachmentsFolder ?? "",
+			}).get(card.cover.idAttachment);
+			if (planned?.ok && vault.binarySize(planned.path) !== null) {
+				desired = formatLocalLink(planned.path, options.coverLocalFormat ?? DEFAULT_COVER_LOCAL_FORMAT);
 			}
 		}
 	}
@@ -861,19 +902,24 @@ async function convergeAttachmentDownloads(
 		// so skip the attachments fetch entirely rather than spending a Trello
 		// request just to filter its result down to nothing.
 		if (scope === "cover-only" && !card.cover?.idAttachment) return;
-		const attachments = card.attachments ?? (await client.getCardAttachments(card.id, signal));
-		if (!card.attachments) {
-			card.attachments = attachments;
-		}
+		const attachments = await ensureCardAttachments(client, card, signal);
 		if (signal?.aborted) return;
+		const dest = { destination, noteFolder: note.folder, globalFolder };
+		const plannedPaths = planCardAttachmentPaths(attachments, dest);
 		const toDownload =
 			scope === "cover-only" ? attachments.filter((a) => a.id === card.cover?.idAttachment) : attachments;
-		const result = await downloadAttachments(toDownload, { destination, noteFolder: note.folder, globalFolder }, {
-			binarySize: (path) => vault.binarySize(path),
-			writeBinary: (path, data) => vault.writeBinary(path, data),
-			fetchBinary: (url) => fetchBinary(url, signal),
-			redact: (text) => client.redactOwnSecrets(text),
-		}, signal);
+		const result = await downloadAttachments(
+			toDownload,
+			dest,
+			{
+				binarySize: (path) => vault.binarySize(path),
+				writeBinary: (path, data) => vault.writeBinary(path, data),
+				fetchBinary: (url) => fetchBinary(url, signal),
+				redact: (text) => client.redactOwnSecrets(text),
+			},
+			signal,
+			plannedPaths,
+		);
 		for (const message of result.errors) {
 			console.warn(`[trello-vault-sync] ${message}`);
 		}
@@ -1036,11 +1082,34 @@ async function syncNoteWithCardUnguarded(
 		await writeCardFields(client, note, card, { idLabels: nextLabelIds }, options.onTrelloWrite, signal);
 	}
 
+	// Download binaries before syncing attachment/cover frontmatter so freshly fetched files replace remote URLs on the first pass.
+	if (options.downloadAttachments && writesAllowed && !signal?.aborted) {
+		if (options.fetchBinary) {
+			await convergeAttachmentDownloads(
+				vault,
+				client,
+				note,
+				card,
+				options.attachmentsDestination ?? "note-folder",
+				options.attachmentsFolder ?? "",
+				options.attachmentsDownloadScope ?? "all",
+				options.fetchBinary,
+				signal,
+			);
+		} else {
+			console.warn(
+				`[trello-vault-sync] Attachment download is enabled but no downloader was wired — skipped for "${card.name}".`,
+			);
+		}
+	}
+
 	const syncAttachments = options.syncAttachments ?? DEFAULT_SYNC_ATTACHMENTS;
 	if (syncAttachments && writesAllowed && !signal?.aborted) {
 		const attachmentsKey = options.attachmentsFrontmatterKey ?? DEFAULT_ATTACHMENTS_KEY;
 		const linkedCardsKey = options.linkedCardsFrontmatterKey ?? DEFAULT_LINKED_CARDS_KEY;
 		const syncLinkedCards = options.syncLinkedCards ?? DEFAULT_SYNC_LINKED_CARDS;
+		const localEnabled =
+			options.downloadAttachments === true && (options.preferLocalAttachments ?? DEFAULT_PREFER_LOCAL_ATTACHMENTS);
 		const wrote = await convergeAttachments(
 			vault,
 			client,
@@ -1050,6 +1119,13 @@ async function syncNoteWithCardUnguarded(
 			attachmentsKey,
 			linkedCardsKey,
 			syncLinkedCards,
+			{
+				enabled: localEnabled,
+				format: options.attachmentsLocalFormat ?? DEFAULT_ATTACHMENTS_LOCAL_FORMAT,
+				destination: options.attachmentsDestination ?? "note-folder",
+				globalFolder: options.attachmentsFolder ?? "",
+			},
+			options.shortLinkCache,
 			signal,
 		);
 		stale = stale || wrote;
@@ -1072,26 +1148,6 @@ async function syncNoteWithCardUnguarded(
 		pushCheckItems = checklists.pushCheckItems;
 		checkItems = checklists.states;
 		checklistStep = checklists;
-	}
-
-	if (options.downloadAttachments && writesAllowed && !signal?.aborted) {
-		if (options.fetchBinary) {
-			await convergeAttachmentDownloads(
-				vault,
-				client,
-				note,
-				card,
-				options.attachmentsDestination ?? "note-folder",
-				options.attachmentsFolder ?? "",
-				options.attachmentsDownloadScope ?? "all",
-				options.fetchBinary,
-				signal,
-			);
-		} else {
-			console.warn(
-				`[trello-vault-sync] Attachment download is enabled but no downloader was wired — skipped for "${card.name}".`,
-			);
-		}
 	}
 
 	const syncCardCover = options.syncCardCover ?? DEFAULT_SYNC_CARD_COVER;
@@ -1146,6 +1202,7 @@ async function syncNoteWithCardUnguarded(
 	const shouldCleanUp = options.cleanUpDuringSync === true;
 	if (shouldCleanUp && !signal?.aborted) {
 		const alignSettings: AlignSettings = {
+			cardRefFrontmatterKey: options.cardRefFrontmatterKey,
 			syncDue,
 			dueFrontmatterKey: dueKey,
 			syncLabels,

@@ -38,6 +38,6 @@ export async function registeredListChoices(ctx: CommandContext, client: TrelloC
 
 /** The boards a note's card can be on: the board of its folder's mapping, otherwise every registered board. */
 export function boardIdsForNote(ctx: CommandContext, note: { folder: string }): string[] {
-	const own = boardForFolder(note.folder, ctx.settings);
+	const own = boardForFolder(note.folder, ctx.settings, ctx.settings.locationAllowSubfolders);
 	return own === null ? registeredBoardIds(ctx) : [own];
 }

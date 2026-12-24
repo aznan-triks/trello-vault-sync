@@ -251,12 +251,16 @@ export function dueState(due: string | null | undefined, dueComplete: boolean | 
 	return at - now <= soonHours * 3_600_000 ? "soon" : "later";
 }
 
+function formatLocalInputDate(date: Date): string {
+	const p = (n: number) => String(n).padStart(2, "0");
+	return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}T${p(date.getHours())}:${p(date.getMinutes())}`;
+}
+
 /** A due date as a `datetime-local` input holds it (local time, minutes); "" when there is none. */
 export function dueToInputValue(due: string | null | undefined): string {
 	const at = due ? new Date(due) : null;
 	if (!at || Number.isNaN(at.getTime())) return "";
-	const p = (n: number) => String(n).padStart(2, "0");
-	return `${at.getFullYear()}-${p(at.getMonth() + 1)}-${p(at.getDate())}T${p(at.getHours())}:${p(at.getMinutes())}`;
+	return formatLocalInputDate(at);
 }
 
 /** The reverse: an input value to the ISO date Trello wants; `null` for an empty or unreadable one. */
@@ -271,13 +275,17 @@ export type QuickDuePreset = "today" | "tomorrow" | "next-week";
 export function duePresetInputValue(preset: QuickDuePreset, now: Date = new Date(), hour = DEFAULT_QUICK_DUE_HOUR): string {
 	const days = preset === "today" ? 0 : preset === "tomorrow" ? 1 : 7;
 	const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, Math.min(23, Math.max(0, Math.round(hour))), 0, 0, 0);
-	const p = (n: number) => String(n).padStart(2, "0");
-	return `${target.getFullYear()}-${p(target.getMonth() + 1)}-${p(target.getDate())}T${p(target.getHours())}:${p(target.getMinutes())}`;
+	return formatLocalInputDate(target);
 }
 
 /** A card's url, as a Trello desktop-app link (`trello://`) when asked for. */
 export function cardLink(url: string, target: "browser" | "desktop-app"): string {
 	return target === "desktop-app" ? url.replace(/^https:\/\//, "trello://") : url;
+}
+
+/** Builds a Trello card URL from its id, optionally targeting the desktop app. */
+export function trelloCardUrl(cardId: string, target: "browser" | "desktop-app" = "browser"): string {
+	return cardLink(`https://trello.com/c/${encodeURIComponent(cardId)}`, target);
 }
 
 /**

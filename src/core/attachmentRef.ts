@@ -63,6 +63,17 @@ export const DEFAULT_PREFER_LOCAL_COVER = false;
 /** Default link format for local cover images — vault-relative path. */
 export const DEFAULT_COVER_LOCAL_FORMAT: CoverLocalFormat = "vault-path";
 
+/** On by default when attachment downloads are active — replaces remote URLs in `trello_attachments` with local links once present in the vault. */
+export const DEFAULT_PREFER_LOCAL_ATTACHMENTS = true;
+
+/** Default link format for local attachment links — vault-relative path. */
+export const DEFAULT_ATTACHMENTS_LOCAL_FORMAT: CoverLocalFormat = "vault-path";
+
+/** Formats a vault-relative file path as either a plain path or an Obsidian wikilink. */
+export function formatLocalLink(path: string, format: CoverLocalFormat): string {
+	return format === "wikilink" ? formatWikilink(path) : path;
+}
+
 /** A card's cover, as much of Trello's `cover` field as this plugin reads (see `trello/client.ts::TrelloCard`). */
 export interface CardCoverLike {
 	scaled?: { url: string; width: number }[];

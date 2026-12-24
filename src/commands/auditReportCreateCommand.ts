@@ -17,6 +17,7 @@ import {
 import { errorMessage } from "../core/errorMessage";
 import { resolveOrphanCardDestination } from "../core/orphanCardDestination";
 import { resolvePhantomCardDestination, type PhantomCandidate } from "../core/phantomCardDestination";
+import { isSeparatorCard } from "../core/sections";
 import { buildCardIndex } from "../features/attachmentSync";
 import { fetchBoardIndexes } from "../features/boardIndex";
 import { unlinkedCards } from "../features/createNoteFromCard";
@@ -79,9 +80,11 @@ async function resolveAgainstLiveData(
 		const { cardKeys, noteKeys } = selectUncheckedKeys(groups, selection);
 		const { cards, listNames, listBoards } = await fetchBoardIndexes(ctx.client(reporter), registeredBoardIds(ctx), signal);
 		const linkedCardIds = new Set(buildCardIndex(ctx.vault, ctx.vault.listNotes("")).keys());
+		const separatorLabel = ctx.settings.separatorLabelName.trim();
+		const skipSeparators = separatorLabel !== "" && ctx.settings.auditExcludeSeparatorCards;
 		const orphanByUrl = new Map(
 			unlinkedCards(
-				cards.filter((card) => !card.closed),
+				cards.filter((card) => !card.closed && !(skipSeparators && isSeparatorCard(card, separatorLabel))),
 				linkedCardIds,
 			).map((card) => [card.url, card]),
 		);
@@ -164,6 +167,7 @@ function promptThenCreate(ctx: CommandContext, resolved: ResolvedSelection): voi
 				settings.mappings,
 				settings.phantomCardListId,
 				settings.phantomNotePreferFolderMapping,
+				settings.locationAllowSubfolders,
 			).needsPrompt,
 	);
 

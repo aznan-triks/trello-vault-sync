@@ -1,6 +1,8 @@
-import { ItemView, MarkdownRenderer, moment, Notice, setIcon, setTooltip, type WorkspaceLeaf } from "obsidian";
+import { ItemView, MarkdownRenderer, moment, Notice, setIcon, setTooltip, TFile, type WorkspaceLeaf } from "obsidian";
 import type { CommandContext } from "../commands/context";
 import { COMMANDS } from "../commands/registry";
+import { planCardAttachmentPaths } from "../core/attachmentPath";
+import { folderOfPath } from "../core/syncHistory";
 import {
 	cardLink,
 	checklistProgress,
@@ -374,6 +376,19 @@ export class CardView extends ItemView {
 		return input;
 	}
 
+	/** Resolves the local vault path for an uploaded attachment when downloads are enabled and the file exists on disk. */
+	private localAttachmentPath(card: TrelloCardView, sourcePath: string, attachmentId: string): string | null {
+		const s = this.ctx.settings;
+		if (!s.downloadAttachments) return null;
+		const planned = planCardAttachmentPaths(card.attachments ?? [], {
+			destination: s.attachmentsDestination,
+			noteFolder: folderOfPath(sourcePath),
+			globalFolder: s.attachmentsFolder,
+		}).get(attachmentId);
+		if (!planned?.ok || this.ctx.vault.binarySize(planned.path) === null) return null;
+		return planned.path;
+	}
+
 	private async renderSection(section: CardViewSection, card: TrelloCardView, root: HTMLElement, sourcePath: string): Promise<void> {
 		const v = this.ctx.settings.cardView;
 		/** The section's container (null = hidden because empty), plus the title row where its edit button goes. */
@@ -397,8 +412,17 @@ export class CardView extends ItemView {
 			case "cover": {
 				const scaled = [...(card.cover?.scaled ?? [])].sort((a, b) => a.width - b.width);
 				const best = scaled.find((image) => image.width >= this.contentEl.clientWidth) ?? scaled[scaled.length - 1];
-				const b = block("cover", null, "No cover", best !== undefined);
-				if (b && best) b.el.createEl("img", { attr: { src: best.url, alt: "" } });
+				let localSrc: string | null = null;
+				if (this.ctx.settings.preferLocalCover && card.cover?.idAttachment) {
+					const localPath = this.localAttachmentPath(card, sourcePath, card.cover.idAttachment);
+					const file = localPath ? this.app.vault.getAbstractFileByPath(localPath) : null;
+					if (file instanceof TFile && typeof this.app.vault.getResourcePath === "function") {
+						localSrc = this.app.vault.getResourcePath(file);
+					}
+				}
+				const src = localSrc ?? best?.url;
+				const b = block("cover", null, "No cover", src !== undefined);
+				if (b && src) b.el.createEl("img", { attr: { src, alt: "" } });
 				return;
 			}
 			case "title": {
@@ -519,7 +543,22 @@ export class CardView extends ItemView {
 				const b = block("attachments", "Attachments", "No attachments", attachments.length > 0, "attachments");
 				if (!b) return;
 				for (const attachment of attachments) {
-					b.el.createDiv().createEl("a", { text: attachment.name || attachment.url, href: attachment.url });
+					const localPath = this.ctx.settings.preferLocalAttachments
+						? this.localAttachmentPath(card, sourcePath, attachment.id)
+						: null;
+					if (localPath) {
+						const link = b.el.createDiv().createEl("a", {
+							cls: "internal-link",
+							text: attachment.name || localPath,
+							href: localPath,
+						});
+						link.addEventListener("click", (event) => {
+							event.preventDefault();
+							void this.app.workspace.openLinkText(localPath, sourcePath, false);
+						});
+					} else {
+						b.el.createDiv().createEl("a", { text: attachment.name || attachment.url, href: attachment.url });
+					}
 				}
 				this.pencil(b.editable ? b.head : null, "Attach a link", () => {
 					const form = b.el.createDiv({ cls: "tvs-card-view__form" });

@@ -257,4 +257,19 @@ export function renderCreationTab(host: SettingsTabHost, root: HTMLElement): voi
 			),
 		"auditReportAutoCheck",
 	);
+
+	host.track(
+		new Setting(root)
+			.setName("Exclude separator cards from orphan audit")
+			.setDesc(
+				"On by default — when a separator label is configured in Mappings, separator cards are not reported as orphan cards in the link audit report or orphan-card picker.",
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(host.plugin.settings.auditExcludeSeparatorCards).onChange((value) => {
+					host.plugin.settings.auditExcludeSeparatorCards = value;
+					void host.save();
+				}),
+			),
+		"auditExcludeSeparatorCards",
+	);
 }

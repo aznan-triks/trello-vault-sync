@@ -1,12 +1,15 @@
 import { describe, expect, test } from "vitest";
 import {
 	DEFAULT_ATTACHMENTS_KEY,
+	DEFAULT_ATTACHMENTS_LOCAL_FORMAT,
 	DEFAULT_COVER_KEY,
 	DEFAULT_LINKED_CARDS_KEY,
+	DEFAULT_PREFER_LOCAL_ATTACHMENTS,
 	coverImageUrl,
 	extractCardShortLink,
 	formatAttachmentsRef,
 	formatLinkedCardsRef,
+	formatLocalLink,
 	formatWikilink,
 	parseAttachmentsRef,
 	parseLinkedCardsRef,
@@ -105,5 +108,17 @@ describe("extractCardShortLink", () => {
 describe("formatWikilink", () => {
 	test("wraps a name in double brackets", () => {
 		expect(formatWikilink("Idée business X")).toBe("[[Idée business X]]");
+	});
+});
+
+describe("formatLocalLink & attachment local defaults", () => {
+	test("defaults preferLocalAttachments to true and format to vault-path", () => {
+		expect(DEFAULT_PREFER_LOCAL_ATTACHMENTS).toBe(true);
+		expect(DEFAULT_ATTACHMENTS_LOCAL_FORMAT).toBe("vault-path");
+	});
+
+	test("formats a local path as vault-path or wikilink", () => {
+		expect(formatLocalLink("Attachments/spec.pdf", "vault-path")).toBe("Attachments/spec.pdf");
+		expect(formatLocalLink("Attachments/spec.pdf", "wikilink")).toBe("[[Attachments/spec.pdf]]");
 	});
 });

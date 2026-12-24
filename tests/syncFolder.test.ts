@@ -1300,7 +1300,8 @@ describe("syncFolder — new cards go in their section (separator cards)", () =>
 			if (req.method === "POST") {
 				const body = new URLSearchParams(req.body);
 				const pos = body.get("pos");
-				const card = { id: `new-${++created}`, idBoard: "board", idList: "l1", name: body.get("name"), desc: "", url: "u", dateLastActivity: "2026-10-23T00:00:00.000Z", due: null, pos: pos === "bottom" ? 1e9 : Number(pos) };
+				const numericPos = pos === "bottom" ? 1e9 : pos === "top" ? 1 : Number(pos);
+				const card = { id: `new-${++created}`, idBoard: "board", idList: "l1", name: body.get("name"), desc: "", url: "u", dateLastActivity: "2026-10-23T00:00:00.000Z", due: null, pos: numericPos };
 				return { status: 200, text: JSON.stringify(card) };
 			}
 			if (req.url.includes("/lists/l1/cards")) return { status: 200, text: JSON.stringify(LIST_CARDS) };
@@ -1411,6 +1412,28 @@ describe("syncFolder — new cards go in their section (separator cards)", () =>
 		const posts = requests.filter((r) => r.method === "POST").map((r) => new URLSearchParams(r.body).get("pos"));
 		expect(posts).toEqual(["250", "229376"]);
 		expect(requests.filter((r) => r.method === "GET" && r.url.includes("/lists/l1/cards"))).toHaveLength(3); // first read, then one per creation (the mocked Trello renumbers every time)
+	});
+
+	test("subfolderDepth=deepest and unsectionedPlacement=before-first work together in a mixed folder sync", async () => {
+		const vault = new FakeVault({
+			[`${FOLDER}/Direct1.md`]: { content: "d1" },
+			[`${FOLDER}/Direct2.md`]: { content: "d2" },
+			[`${FOLDER}/Villes 🏙️/Sous/Note.md`]: { content: "n" },
+		});
+		const { client, posted } = clientWithEcho();
+
+		const { stats } = await run(vault, client, {
+			...SECTIONS,
+			subfolderDepth: "deepest",
+			unsectionedPlacement: "before-first",
+		});
+
+		expect(stats.createdCards).toBe(3);
+		expect(posted()).toEqual([
+			["Direct1", "top"],
+			["Direct2", "50.5"],
+			["Note", "250"],
+		]);
 	});
 });
 
@@ -1602,5 +1625,108 @@ describe("syncAllMappings — archived cards", () => {
 		await syncAllMappings(vault, client, [MAPPING], { ...options, allowCreateCards: true });
 
 		expect(vault.paths()).toEqual([]);
+	});
+
+	test("archiveCreateMissing skips archived separator cards when separator exclusion is enabled", async () => {
+		const vault = new FakeVault();
+		const { client } = clientWithCreation(
+			[],
+			[
+				card({ id: "sep-arch", name: "Old Divider", closed: true, idList: "l1", labels: [{ id: "x", name: "Separator", color: "purple" }] }),
+				card({ id: "card-arch", name: "Old Card", closed: true, idList: "l1" }),
+			],
+		);
+
+		await syncAllMappings(vault, client, [MAPPING], {
+			...options,
+			separatorLabelName: "Separator",
+			archiveCreateMissing: true,
+			cardFate: { ...options.cardFate, onCardArchived: "archive-folder", archiveFolder: "Archive" },
+		});
+
+		expect(vault.paths()).toEqual(["Archive/Old Card.md"]);
+	});
+});
+
+describe("syncFolder — separator card exclusion", () => {
+	const SEP = { id: "lbl-sep", name: "Séparateur", color: "purple" };
+
+	test("skips separator cards when creating missing notes and adopting by name, while still counting non-separator cards", async () => {
+		const vault = new FakeVault({
+			[`${FOLDER}/Factions.md`]: { content: "unlinked note sharing separator name" },
+		});
+		const cards = [
+			card({ id: "sep1", name: "Factions", pos: 100, idList: "l1", labels: [SEP] }),
+			card({ id: "c1", name: "Normal Card", pos: 200, idList: "l1" }),
+		];
+		const { client } = clientFor(cards);
+		const recorded: { knownLinks: string[] }[] = [];
+		const reporter = recordingReporter();
+
+		const stats = await syncFolder(
+			vault,
+			client,
+			MAPPING,
+			{
+				...options,
+				allowCreate: true,
+				separatorLabelName: "Séparateur",
+				deletedNotes: {
+					rule: "ignore-card",
+					knownLinks: () => new Set(),
+					ignoredIds: new Set(),
+					record: (update) => recorded.push({ knownLinks: update.knownLinks }),
+				},
+			},
+			reporter,
+		);
+
+		expect(stats.created).toBe(1);
+		expect(stats.adopted).toBe(0);
+		expect(stats.unlinked).toBe(1);
+		expect(vault.exists(`${FOLDER}/Normal Card.md`)).toBe(true);
+		expect(vault.getCardRef(vault.note(`${FOLDER}/Factions.md`))).toBeNull();
+		expect(recorded[0]?.knownLinks).toEqual(["c1"]);
+		expect(reporter.logs.some((l) => l.level === "info" && l.message === "1 card(s) in the list")).toBe(true);
+	});
+
+	test("still uses separator cards for section placement when creating cards for unlinked notes", async () => {
+		const vault = new FakeVault({
+			[`${FOLDER}/Factions/Guild.md`]: { content: "guild" },
+		});
+		const cards = [
+			card({ id: "sep1", name: "Factions", pos: 100, idList: "l1", labels: [SEP] }),
+			card({ id: "c1", name: "Existing", pos: 200, idList: "l1" }),
+			card({ id: "sep2", name: "Clans", pos: 300, idList: "l1", labels: [SEP] }),
+		];
+		const { client, requests } = clientWithCreation(cards);
+
+		const stats = await syncFolder(vault, client, MAPPING, {
+			...options,
+			allowCreate: false,
+			allowCreateCards: true,
+			sections: { labelName: "Séparateur", placement: "last", source: "auto", frontmatterKey: "trello_section" },
+		});
+
+		expect(stats.created).toBe(0);
+		expect(stats.createdCards).toBe(1);
+		const post = requests.find((r) => r.method === "POST" && r.url.includes("/cards"));
+		expect(new URLSearchParams(post?.body).get("pos")).toBe("250");
+	});
+
+	test("can be disabled with excludeSeparatorCards=false", async () => {
+		const vault = new FakeVault();
+		const cards = [card({ id: "sep1", name: "Factions", pos: 100, idList: "l1", labels: [SEP] })];
+		const { client } = clientFor(cards);
+
+		const stats = await syncFolder(vault, client, MAPPING, {
+			...options,
+			allowCreate: true,
+			separatorLabelName: "Séparateur",
+			excludeSeparatorCards: false,
+		});
+
+		expect(stats.created).toBe(1);
+		expect(vault.exists(`${FOLDER}/Factions.md`)).toBe(true);
 	});
 });

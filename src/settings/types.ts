@@ -8,16 +8,24 @@ import {
 	DEFAULT_SECTION_KEY,
 	DEFAULT_SECTION_PLACEMENT,
 	DEFAULT_SECTION_SOURCE,
+	DEFAULT_SECTION_SUBFOLDER_DEPTH,
+	DEFAULT_UNSECTIONED_PLACEMENT,
 	SECTION_PLACEMENTS,
 	SECTION_SOURCES,
+	SECTION_SUBFOLDER_DEPTHS,
+	UNSECTIONED_PLACEMENTS,
 	type SectionPlacement,
 	type SectionSource,
+	type SectionSubfolderDepth,
+	type UnsectionedPlacement,
 } from "../core/sections";
 import {
 	DEFAULT_ATTACHMENTS_KEY,
+	DEFAULT_ATTACHMENTS_LOCAL_FORMAT,
 	DEFAULT_COVER_KEY,
 	DEFAULT_COVER_LOCAL_FORMAT,
 	DEFAULT_LINKED_CARDS_KEY,
+	DEFAULT_PREFER_LOCAL_ATTACHMENTS,
 	DEFAULT_PREFER_LOCAL_COVER,
 	DEFAULT_SYNC_ATTACHMENTS,
 	DEFAULT_SYNC_CARD_COVER,
@@ -136,8 +144,12 @@ export interface TrelloVaultSyncSettings {
 	separatorLabelName: string;
 	/** Where a new card goes in its section: right after the separator, or right before the next one. */
 	separatorPlacement: SectionPlacement;
-	/** Where a note names its section: its property, its first-level subfolder under the mapped folder, or the property first and the subfolder otherwise. */
+	/** Where a note names its section: its property, its subfolder under the mapped folder, or the property first and the subfolder otherwise. */
 	sectionSource: SectionSource;
+	/** How subfolder sections resolve nested folders: only the first-level subfolder, or deepest-to-shallowest against existing separators. */
+	sectionSubfolderDepth: SectionSubfolderDepth;
+	/** Where a note without a named section goes in a list with separators: at the bottom of the list, or before the first separator. */
+	sectionUnsectionedPlacement: UnsectionedPlacement;
 	/** Property naming the section of a note. */
 	sectionFrontmatterKey: string;
 
@@ -262,6 +274,10 @@ export interface TrelloVaultSyncSettings {
 	coverLocalFormat: CoverLocalFormat;
 	/** Off by default — writes binary files into the vault, unlike every other sync feature here. */
 	downloadAttachments: boolean;
+	/** On by default when `downloadAttachments` is enabled — replaces remote Trello URLs in `attachmentsFrontmatterKey` with local vault links once downloaded. */
+	preferLocalAttachments: boolean;
+	/** Link format written into `attachmentsFrontmatterKey` when a local downloaded file is used. */
+	attachmentsLocalFormat: CoverLocalFormat;
 	attachmentsDestination: AttachmentsDestination;
 	/** Required (non-empty) only when `attachmentsDestination` is `"global-folder"`. */
 	attachmentsFolder: string;
@@ -297,6 +313,10 @@ export interface TrelloVaultSyncSettings {
 	auditReportApplyCreationScopes: boolean;
 	/** On by default — automatically ticks `[x]` in the link report note for every item successfully created or linked from the report. */
 	auditReportAutoCheck: boolean;
+	/** On by default — excludes Trello separator cards (carrying `separatorLabelName`) from orphan cards in the link audit report. */
+	auditExcludeSeparatorCards: boolean;
+	/** On by default — excludes Trello separator cards from folder sync matching and note creation. */
+	syncExcludeSeparatorCards: boolean;
 	/** On by default — when checking or fixing misplaced notes, a note living in a subfolder of its card's mapped folder is treated as well-placed. */
 	locationAllowSubfolders: boolean;
 
@@ -394,6 +414,8 @@ export const DEFAULT_SETTINGS: TrelloVaultSyncSettings = {
 	separatorLabelName: "",
 	separatorPlacement: DEFAULT_SECTION_PLACEMENT,
 	sectionSource: DEFAULT_SECTION_SOURCE,
+	sectionSubfolderDepth: DEFAULT_SECTION_SUBFOLDER_DEPTH,
+	sectionUnsectionedPlacement: DEFAULT_UNSECTIONED_PLACEMENT,
 	sectionFrontmatterKey: DEFAULT_SECTION_KEY,
 	onLinkedNoteDeleted: "ignore-card",
 	similarityThreshold: 0.45,
@@ -456,6 +478,8 @@ export const DEFAULT_SETTINGS: TrelloVaultSyncSettings = {
 	preferLocalCover: DEFAULT_PREFER_LOCAL_COVER,
 	coverLocalFormat: DEFAULT_COVER_LOCAL_FORMAT,
 	downloadAttachments: false,
+	preferLocalAttachments: DEFAULT_PREFER_LOCAL_ATTACHMENTS,
+	attachmentsLocalFormat: DEFAULT_ATTACHMENTS_LOCAL_FORMAT,
 	attachmentsDestination: "note-folder",
 	attachmentsDownloadScope: "all",
 	attachmentsFolder: "",
@@ -472,6 +496,8 @@ export const DEFAULT_SETTINGS: TrelloVaultSyncSettings = {
 	auditReportCreateCards: true,
 	auditReportApplyCreationScopes: true,
 	auditReportAutoCheck: true,
+	auditExcludeSeparatorCards: true,
+	syncExcludeSeparatorCards: true,
 	locationAllowSubfolders: true,
 	autoSyncEnabled: false,
 	autoSyncShowPanel: false,
@@ -667,6 +693,14 @@ export function normalizeSettings(raw: unknown): TrelloVaultSyncSettings {
 		sectionSource: SECTION_SOURCES.includes(input.sectionSource as SectionSource)
 			? (input.sectionSource as SectionSource)
 			: DEFAULT_SETTINGS.sectionSource,
+		sectionSubfolderDepth: SECTION_SUBFOLDER_DEPTHS.includes(input.sectionSubfolderDepth as SectionSubfolderDepth)
+			? (input.sectionSubfolderDepth as SectionSubfolderDepth)
+			: DEFAULT_SETTINGS.sectionSubfolderDepth,
+		sectionUnsectionedPlacement: UNSECTIONED_PLACEMENTS.includes(
+			input.sectionUnsectionedPlacement as UnsectionedPlacement,
+		)
+			? (input.sectionUnsectionedPlacement as UnsectionedPlacement)
+			: DEFAULT_SETTINGS.sectionUnsectionedPlacement,
 		sectionFrontmatterKey: safeFrontmatterKey(input.sectionFrontmatterKey, DEFAULT_SETTINGS.sectionFrontmatterKey),
 		onLinkedNoteDeleted: ON_LINKED_NOTE_DELETED.includes(input.onLinkedNoteDeleted as OnLinkedNoteDeleted)
 			? (input.onLinkedNoteDeleted as OnLinkedNoteDeleted)
@@ -825,6 +859,9 @@ export function normalizeSettings(raw: unknown): TrelloVaultSyncSettings {
 		coverFrontmatterKey: safeFrontmatterKey(input.coverFrontmatterKey, DEFAULT_SETTINGS.coverFrontmatterKey),
 		preferLocalCover: input.preferLocalCover === true,
 		coverLocalFormat: input.coverLocalFormat === "wikilink" ? "wikilink" : "vault-path",
+		downloadAttachments: input.downloadAttachments === true,
+		preferLocalAttachments: input.preferLocalAttachments !== false,
+		attachmentsLocalFormat: input.attachmentsLocalFormat === "wikilink" ? "wikilink" : "vault-path",
 		attachmentsDestination: input.attachmentsDestination === "global-folder" ? "global-folder" : "note-folder",
 		attachmentsDownloadScope: input.attachmentsDownloadScope === "cover-only" ? "cover-only" : "all",
 		attachmentsFolder: normalizeVaultPath(safeString(input.attachmentsFolder, DEFAULT_SETTINGS.attachmentsFolder)),
@@ -842,6 +879,8 @@ export function normalizeSettings(raw: unknown): TrelloVaultSyncSettings {
 		auditReportCreateCards: input.auditReportCreateCards !== false,
 		auditReportApplyCreationScopes: input.auditReportApplyCreationScopes !== false,
 		auditReportAutoCheck: input.auditReportAutoCheck !== false,
+		auditExcludeSeparatorCards: input.auditExcludeSeparatorCards !== false,
+		syncExcludeSeparatorCards: input.syncExcludeSeparatorCards !== false,
 		locationAllowSubfolders: input.locationAllowSubfolders !== false,
 		autoSyncIntervalMinutes: safeNonNegativeNumber(
 			input.autoSyncIntervalMinutes,

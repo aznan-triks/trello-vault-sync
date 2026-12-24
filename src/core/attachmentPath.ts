@@ -16,6 +16,20 @@ export interface AttachmentPathOptions {
 
 export type AttachmentPathResult = { ok: true; path: string } | { ok: false; reason: string };
 
+/** Minimal attachment shape needed to assign collision-free local paths within one card. */
+export interface AttachmentLike {
+	id: string;
+	name: string;
+	isUpload: boolean;
+}
+
+/** Appends ` (n)` before the file extension (keeping leading-dot dotfiles intact). */
+function suffixFileName(safeName: string, index: number): string {
+	const dot = safeName.lastIndexOf(".");
+	if (dot <= 0) return `${safeName} (${index})`;
+	return `${safeName.slice(0, dot)} (${index})${safeName.slice(dot)}`;
+}
+
 /**
  * Resolves where one downloaded attachment should live, sanitizing its file
  * name the same way a note's own name is sanitized (`sanitizeFileName`) — a
@@ -31,4 +45,44 @@ export function resolveAttachmentPath(fileName: string, options: AttachmentPathO
 		return { ok: true, path: `${folder}/${safeName}` };
 	}
 	return { ok: true, path: options.noteFolder ? `${options.noteFolder}/${safeName}` : safeName };
+}
+
+/**
+ * Plans local vault paths for every uploaded attachment of a single card,
+ * adding ` (2)`, ` (3)`... only when two uploads on the same card share the
+ * same sanitized path (case-insensitive, matching Windows/macOS filesystems).
+ */
+export function planCardAttachmentPaths(
+	attachments: readonly AttachmentLike[],
+	options: AttachmentPathOptions,
+): Map<string, AttachmentPathResult> {
+	const planned = new Map<string, AttachmentPathResult>();
+	const used = new Set<string>();
+	for (const attachment of attachments) {
+		if (!attachment.isUpload) continue;
+		const base = resolveAttachmentPath(attachment.name, options);
+		if (!base.ok) {
+			planned.set(attachment.id, base);
+			continue;
+		}
+		if (!used.has(base.path.toLowerCase())) {
+			used.add(base.path.toLowerCase());
+			planned.set(attachment.id, base);
+			continue;
+		}
+		const slash = base.path.lastIndexOf("/");
+		const folder = slash === -1 ? "" : base.path.slice(0, slash);
+		const safeName = slash === -1 ? base.path : base.path.slice(slash + 1);
+		for (let i = 2; ; i++) {
+			const candidateName = suffixFileName(safeName, i);
+			const candidatePath = folder ? `${folder}/${candidateName}` : candidateName;
+			const key = candidatePath.toLowerCase();
+			if (!used.has(key)) {
+				used.add(key);
+				planned.set(attachment.id, { ok: true, path: candidatePath });
+				break;
+			}
+		}
+	}
+	return planned;
 }

@@ -1134,6 +1134,35 @@ describe("syncNoteWithCard — card cover (on by default via syncCardCover)", ()
 		expect(vault.binarySize("WoT/85_Idées/cover.jpg")).toBe(10);
 		expect(vault.readFrontmatter(vault.note(PATH))?.banner).toBe("WoT/85_Idées/cover.jpg");
 	});
+
+	test("logs a redacted warning when loading attachments for local cover fails", async () => {
+		const vault = new FakeVault({ [PATH]: { content: FRONTMATTER + "same", mtime: at("2026-01-01") } });
+		const failing = async (req: { url: string }) => {
+			throw new Error(`network down for ${req.url}`);
+		};
+		const client = new TrelloClient({ apiKey: "secret-key-123", token: "secret-token-456" }, failing as never, { maxRetries: 0 });
+		const remote = card({
+			id: "c1",
+			name: "Sagondo",
+			desc: "same",
+			dateLastActivity: "2026-02-01",
+			cover: { idAttachment: "a1", scaled: [{ url: "big.jpg", width: 800 }] },
+		});
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		await syncNoteWithCard(vault, client, vault.note(PATH), remote, {
+			...options,
+			preferLocalCover: true,
+		});
+
+		expect(warnSpy).toHaveBeenCalledTimes(1);
+		const message = String(warnSpy.mock.calls[0]?.[0] ?? "");
+		expect(message).toContain("Could not load attachments for cover");
+		expect(message).not.toContain("secret-key-123");
+		expect(message).not.toContain("secret-token-456");
+		expect(vault.readFrontmatter(vault.note(PATH))?.banner).toBe("big.jpg");
+		warnSpy.mockRestore();
+	});
 });
 
 describe("syncNoteWithCard — attachment downloads (opt-in via downloadAttachments)", () => {
@@ -1364,6 +1393,139 @@ describe("syncNoteWithCard — attachment downloads (opt-in via downloadAttachme
 
 		expect(vault.binarySize("WoT/85_Idées/cover.jpg")).not.toBeNull();
 		expect(vault.binarySize("WoT/85_Idées/spec.pdf")).not.toBeNull();
+	});
+
+	test("downloads before syncing frontmatter so trello_attachments holds local vault paths on the first pass with one attachments fetch", async () => {
+		const vault = new FakeVault({ [PATH]: { content: FRONTMATTER + "same", mtime: at("2026-01-01") } });
+		const { transport, requests } = routedTransport({
+			"/cards/c1/attachments": [
+				{ id: "a1", name: "spec.pdf", url: "https://trello.com/1/cards/c1/attachments/a1/download/spec.pdf", isUpload: true },
+				{ id: "a2", name: "external", url: "https://example.com/page", isUpload: false },
+			],
+		});
+		const client = new TrelloClient({ apiKey: "k", token: "t" }, transport);
+		const remote = card({ id: "c1", name: "Sagondo", desc: "same", dateLastActivity: "2026-02-01" });
+
+		await syncNoteWithCard(vault, client, vault.note(PATH), remote, {
+			...options,
+			syncAttachments: true,
+			downloadAttachments: true,
+			fetchBinary: async () => new ArrayBuffer(12),
+		});
+
+		expect(requests.filter((r) => r.url.includes("/attachments"))).toHaveLength(1);
+		expect(vault.binarySize("WoT/85_Idées/spec.pdf")).toBe(12);
+		expect(vault.readFrontmatter(vault.note(PATH))?.[DEFAULT_ATTACHMENTS_KEY]).toEqual([
+			"WoT/85_Idées/spec.pdf",
+			"https://example.com/page",
+		]);
+	});
+
+	test("writes wikilinks in trello_attachments when attachmentsLocalFormat is wikilink", async () => {
+		const vault = new FakeVault({ [PATH]: { content: FRONTMATTER + "same", mtime: at("2026-01-01") } });
+		const { transport } = routedTransport({});
+		const client = new TrelloClient({ apiKey: "k", token: "t" }, transport);
+		const remote = card({
+			id: "c1",
+			name: "Sagondo",
+			desc: "same",
+			dateLastActivity: "2026-02-01",
+			attachments: [{ id: "a1", name: "doc.pdf", url: "https://trello.com/a1/doc.pdf", isUpload: true }],
+		});
+
+		await syncNoteWithCard(vault, client, vault.note(PATH), remote, {
+			...options,
+			syncAttachments: true,
+			downloadAttachments: true,
+			attachmentsLocalFormat: "wikilink",
+			fetchBinary: async () => new ArrayBuffer(8),
+		});
+
+		expect(vault.readFrontmatter(vault.note(PATH))?.[DEFAULT_ATTACHMENTS_KEY]).toEqual([
+			"[[WoT/85_Idées/doc.pdf]]",
+		]);
+	});
+
+	test("keeps remote attachment URLs when preferLocalAttachments is false", async () => {
+		const vault = new FakeVault({ [PATH]: { content: FRONTMATTER + "same", mtime: at("2026-01-01") } });
+		const { transport } = routedTransport({});
+		const client = new TrelloClient({ apiKey: "k", token: "t" }, transport);
+		const remote = card({
+			id: "c1",
+			name: "Sagondo",
+			desc: "same",
+			dateLastActivity: "2026-02-01",
+			attachments: [{ id: "a1", name: "doc.pdf", url: "https://trello.com/a1/doc.pdf", isUpload: true }],
+		});
+
+		await syncNoteWithCard(vault, client, vault.note(PATH), remote, {
+			...options,
+			syncAttachments: true,
+			downloadAttachments: true,
+			preferLocalAttachments: false,
+			fetchBinary: async () => new ArrayBuffer(8),
+		});
+
+		expect(vault.binarySize("WoT/85_Idées/doc.pdf")).toBe(8);
+		expect(vault.readFrontmatter(vault.note(PATH))?.[DEFAULT_ATTACHMENTS_KEY]).toEqual([
+			"https://trello.com/a1/doc.pdf",
+		]);
+	});
+
+	test("falls back to remote URL when upload download fails", async () => {
+		const vault = new FakeVault({ [PATH]: { content: FRONTMATTER + "same", mtime: at("2026-01-01") } });
+		const { transport } = routedTransport({});
+		const client = new TrelloClient({ apiKey: "k", token: "t" }, transport);
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const remote = card({
+			id: "c1",
+			name: "Sagondo",
+			desc: "same",
+			dateLastActivity: "2026-02-01",
+			attachments: [{ id: "a1", name: "missing.pdf", url: "https://trello.com/a1/missing.pdf", isUpload: true }],
+		});
+
+		await syncNoteWithCard(vault, client, vault.note(PATH), remote, {
+			...options,
+			syncAttachments: true,
+			downloadAttachments: true,
+			fetchBinary: async () => null,
+		});
+
+		expect(vault.readFrontmatter(vault.note(PATH))?.[DEFAULT_ATTACHMENTS_KEY]).toEqual([
+			"https://trello.com/a1/missing.pdf",
+		]);
+		warnSpy.mockRestore();
+	});
+
+	test("deduplicates two same-named uploads on one card and links both distinct local files", async () => {
+		const vault = new FakeVault({ [PATH]: { content: FRONTMATTER + "same", mtime: at("2026-01-01") } });
+		const { transport } = routedTransport({});
+		const client = new TrelloClient({ apiKey: "k", token: "t" }, transport);
+		const remote = card({
+			id: "c1",
+			name: "Sagondo",
+			desc: "same",
+			dateLastActivity: "2026-02-01",
+			attachments: [
+				{ id: "a1", name: "image.png", url: "https://trello.com/a1/image.png", isUpload: true },
+				{ id: "a2", name: "Image.png", url: "https://trello.com/a2/image.png", isUpload: true },
+			],
+		});
+
+		await syncNoteWithCard(vault, client, vault.note(PATH), remote, {
+			...options,
+			syncAttachments: true,
+			downloadAttachments: true,
+			fetchBinary: async () => new ArrayBuffer(5),
+		});
+
+		expect(vault.binarySize("WoT/85_Idées/image.png")).toBe(5);
+		expect(vault.binarySize("WoT/85_Idées/Image (2).png")).toBe(5);
+		expect(vault.readFrontmatter(vault.note(PATH))?.[DEFAULT_ATTACHMENTS_KEY]).toEqual([
+			"WoT/85_Idées/image.png",
+			"WoT/85_Idées/Image (2).png",
+		]);
 	});
 });
 
@@ -1889,7 +2051,7 @@ describe("embedded card details (fetchCardDetailsWithCards)", () => {
 		});
 
 		expect(requests).toHaveLength(0);
-		expect(vault.readFrontmatter(vault.note(PATH))?.[DEFAULT_ATTACHMENTS_KEY]).toEqual(["https://example.com/spec.pdf"]);
+		expect(vault.readFrontmatter(vault.note(PATH))?.[DEFAULT_ATTACHMENTS_KEY]).toEqual(["WoT/85_Idées/spec.pdf"]);
 		expect(vault.contentOf(PATH)).toContain("- [x] Book");
 		expect(vault.binarySize("WoT/85_Idées/spec.pdf")).toBe(3);
 	});

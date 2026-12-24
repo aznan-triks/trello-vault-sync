@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { planCardAttachmentPaths } from "../src/core/attachmentPath";
 import { downloadAttachments, type AttachmentDownloadDeps } from "../src/features/attachmentDownload";
 import type { TrelloAttachment } from "../src/trello/client";
 
@@ -141,5 +142,20 @@ describe("downloadAttachments", () => {
 		});
 		await downloadAttachments([attachment({ id: "a1", name: "photo.jpg" })], DEST, d);
 		expect(seen[0]).toBe("https://trello.com/1/cards/c1/attachments/a1/download/photo.jpg");
+	});
+
+	test("downloads two same-named uploads to distinct paths using plannedPaths even with matching byte size", async () => {
+		const attachments = [
+			attachment({ id: "a1", name: "image.png", bytes: 10 }),
+			attachment({ id: "a2", name: "image.png", bytes: 10 }),
+		];
+		const planned = planCardAttachmentPaths(attachments, DEST);
+		const d = deps();
+		const result = await downloadAttachments(attachments, DEST, d, undefined, planned);
+		expect(result).toEqual({ downloaded: 2, skipped: 0, errors: [] });
+		expect(d.writes.map((w) => w.path)).toEqual([
+			"WoT/85_Idées/image.png",
+			"WoT/85_Idées/image (2).png",
+		]);
 	});
 });

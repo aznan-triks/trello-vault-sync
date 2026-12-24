@@ -1,4 +1,9 @@
-import { resolveAttachmentPath, type AttachmentPathOptions } from "../core/attachmentPath";
+import {
+	planCardAttachmentPaths,
+	resolveAttachmentPath,
+	type AttachmentPathOptions,
+	type AttachmentPathResult,
+} from "../core/attachmentPath";
 import { errorMessage } from "../core/errorMessage";
 import type { TrelloAttachment } from "../trello/client";
 
@@ -34,13 +39,15 @@ export async function downloadAttachments(
 	destination: Pick<AttachmentPathOptions, "destination" | "noteFolder" | "globalFolder">,
 	deps: AttachmentDownloadDeps,
 	signal?: AbortSignal,
+	plannedPaths?: ReadonlyMap<string, AttachmentPathResult>,
 ): Promise<DownloadAttachmentsResult> {
 	const result: DownloadAttachmentsResult = { downloaded: 0, skipped: 0, errors: [] };
+	const resolvedPaths = plannedPaths ?? planCardAttachmentPaths(attachments, destination);
 	for (const attachment of attachments) {
 		if (signal?.aborted) break;
 		if (!attachment.isUpload) continue;
 
-		const planned = resolveAttachmentPath(attachment.name, destination);
+		const planned = resolvedPaths.get(attachment.id) ?? resolveAttachmentPath(attachment.name, destination);
 		if (!planned.ok) {
 			result.errors.push(planned.reason);
 			continue;

@@ -179,6 +179,48 @@ describe("auditLinks", () => {
 			});
 			expect([result.orphanCards, result.phantomNotes, result.unlinkedNotes]).toEqual([2, 1, 0]);
 		});
+
+		test("mapped-folders-only scope includes unlinked notes nested inside subfolders of a mapped folder", async () => {
+			const vault = new FakeVault({
+				[REPORT]: { content: "" },
+				"WoT/Mapped/Sub/Nested.md": { content: "body" },
+				"WoT/Mapped_Extra/Sibling.md": { content: "body" },
+			});
+			const { client } = clientFor([], [{ id: "l1", name: "Mapped" }]);
+			const result = await auditLinks(vault, client, {
+				...options,
+				creationScopes: { mappings, orphanCardScope: "mapped-lists-only", phantomNoteScope: "mapped-folders-only" },
+			});
+			expect(result.unlinkedNotes).toBe(1);
+			expect(result.markdown).toContain("[[WoT/Mapped/Sub/Nested.md|Nested]]");
+			expect(result.markdown).not.toContain("Sibling");
+		});
+
+		test("excludes separator cards from orphan cards when separatorLabelName is set and excludeSeparatorCards is enabled", async () => {
+			const vault = new FakeVault({ [REPORT]: { content: "" } });
+			const { client } = clientFor(
+				[
+					card({ id: "sep1", name: "Section Header", idList: "l1", labels: [{ id: "lbl", name: "Separator", color: "purple" }] }),
+					card({ id: "c1", name: "Real Orphan", idList: "l1" }),
+				],
+				[{ id: "l1", name: "Mapped" }],
+			);
+			const excluded = await auditLinks(vault, client, {
+				...options,
+				separatorLabelName: "Separator",
+			});
+			expect(excluded.orphanCards).toBe(1);
+			expect(excluded.markdown).toContain("Real Orphan");
+			expect(excluded.markdown).not.toContain("Section Header");
+
+			const included = await auditLinks(vault, client, {
+				...options,
+				separatorLabelName: "Separator",
+				excludeSeparatorCards: false,
+			});
+			expect(included.orphanCards).toBe(2);
+			expect(included.markdown).toContain("Section Header");
+		});
 	});
 });
 

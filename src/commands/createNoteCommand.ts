@@ -8,6 +8,7 @@ import {
 	isUsableDestinationFolder,
 	resolveOrphanCardDestination,
 } from "../core/orphanCardDestination";
+import { isSeparatorCard } from "../core/sections";
 import { templateMissingCardRefKey } from "../core/template";
 import { buildCardIndex } from "../features/attachmentSync";
 import { fetchBoardsCards } from "../features/boardIndex";
@@ -188,7 +189,11 @@ export async function createNoteFromOrphanCard(ctx: CommandContext): Promise<voi
 		const cards = await fetchBoardsCards(ctx.client(reporter), registeredBoardIds(ctx), signal);
 		const linkedCardIds = new Set(buildCardIndex(ctx.vault, ctx.vault.listNotes("")).keys());
 		const ignored = ctx.ignoredCardIds?.();
-		const allOrphans = unlinkedCards(cards, linkedCardIds).filter((card) => !ignored?.has(card.id));
+		const separatorLabel = ctx.settings.separatorLabelName.trim();
+		const skipSeparators = separatorLabel !== "" && ctx.settings.auditExcludeSeparatorCards;
+		const allOrphans = unlinkedCards(cards, linkedCardIds).filter(
+			(card) => !ignored?.has(card.id) && !(skipSeparators && isSeparatorCard(card, separatorLabel)),
+		);
 		const orphanCards = filterOrphanCardsByScope(allOrphans, ctx.settings.mappings, ctx.settings.orphanCardScope);
 
 		if (orphanCards.length === 0) {

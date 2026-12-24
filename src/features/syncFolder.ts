@@ -89,6 +89,10 @@ export interface FolderSyncOptions extends NoteSyncOptions {
 	onCardCreate?: (action: TrelloCardCreateAction) => void;
 	/** Puts the cards created for unlinked notes in their section of the list; `null`/missing = at the end of the list, as always. */
 	sections?: SectionRules | null;
+	/** Separator label name used to skip separator cards during folder matching even when `sections` is omitted; falls back to `sections.labelName`. */
+	separatorLabelName?: string;
+	/** When true (default when a separator label is configured), cards carrying the separator label are excluded from folder matching and note creation while still used for section placement. */
+	excludeSeparatorCards?: boolean;
 }
 
 /** The memory a pass needs to tell "the user deleted this note" from "a new card" - persisted by the caller, never by the engine. */
@@ -161,6 +165,13 @@ function skipUnregisteredMapping(mapping: FolderMapping, stats: FolderSyncStats,
 	return stats;
 }
 
+/** Predicate matching separator cards to skip during folder sync, or `null` when separator exclusion is off. */
+function separatorFilterFor(options: FolderSyncOptions): ((card: TrelloCard) => boolean) | null {
+	if (options.excludeSeparatorCards === false) return null;
+	const label = (options.separatorLabelName ?? options.sections?.labelName ?? "").trim();
+	return label === "" ? null : (card) => isSeparatorCard(card, label);
+}
+
 /**
  * Mirror one Trello list into one vault folder.
  *
@@ -204,10 +215,14 @@ export async function syncFolder(
 		reporter.log("error", `${mapping.folder} — the list holds cards of board ${foreign.idBoard}, not of board ${boardId}; fix the mapping's board, the folder is skipped`);
 		return stats;
 	}
-	reporter.log("info", `${cards.length} card(s) in the list`);
+	const isSep = separatorFilterFor(options);
+	const syncableCards = isSep ? cards.filter((card) => !isSep(card)) : cards;
+	reporter.log("info", `${syncableCards.length} card(s) in the list`);
 
 	const attachmentsCardIndex =
 		options.syncAttachments === false ? undefined : (cardIndex ?? buildCardIndex(vault, vault.listNotes("")));
+	const shortLinkCache = options.shortLinkCache ?? new Map<string, string>();
+	const noteSyncOptions = { ...options, cardsFetchedAt, shortLinkCache };
 	const members =
 		options.syncMembers === false
 			? undefined
@@ -227,7 +242,7 @@ export async function syncFolder(
 		cardId: vault.getCardRef(note)?.cardId ?? null,
 	}));
 
-	const plan = planFolderMatch(cards, planned, mapping.folder, options.maxNameLength, options.adoptUnlinkedByName);
+	const plan = planFolderMatch(syncableCards, planned, mapping.folder, options.maxNameLength, options.adoptUnlinkedByName);
 
 	stats.duplicates = plan.duplicateNotes.length;
 	for (const duplicate of plan.duplicateNotes) {
@@ -272,8 +287,7 @@ export async function syncFolder(
 				note,
 				pair.card,
 				{
-					...options,
-					cardsFetchedAt,
+					...noteSyncOptions,
 					...(pair.adopted ? { force: "pull" as const } : {}),
 				},
 				attachmentsCardIndex,
@@ -303,7 +317,7 @@ export async function syncFolder(
 	const newlyIgnored: { id: string; name: string }[] = [];
 	let linkedAnywhere: ReadonlySet<string> = new Set();
 	if (plan.missingCards.length > 0 && !signal?.aborted) {
-		const elsewhere = buildCardIndex(vault, vault.listNotes(""));
+		const elsewhere = attachmentsCardIndex ?? buildCardIndex(vault, vault.listNotes(""));
 		linkedAnywhere = new Set(elsewhere.keys());
 		const deletedIds = deletedNotes
 			? new Set(cardsWithDeletedNotes(plan.missingCards.map((c) => c.id), deletedNotes.knownLinks(mapping.listId), linkedAnywhere))
@@ -325,7 +339,7 @@ export async function syncFolder(
 			}
 			reporter.step(card.name);
 			try {
-				await adoptNoteFromElsewhere(vault, client, mapping, { ...options, cardsFetchedAt }, card, existing, stats, reporter, {
+				await adoptNoteFromElsewhere(vault, client, mapping, noteSyncOptions, card, existing, stats, reporter, {
 					attachmentsCardIndex,
 					members,
 					customFields,
@@ -387,7 +401,7 @@ export async function syncFolder(
 		for (const c of allBoardCards) {
 			if (c.name) knownNames.add(c.name);
 		}
-		for (const c of cards) {
+		for (const c of syncableCards) {
 			if (c.name) knownNames.add(c.name);
 		}
 		for (const name of extractCardNamesFromActions(actions)) {
@@ -479,9 +493,9 @@ export async function syncFolder(
 		const have = new Set([...linkedAnywhere, ...createdIds, ...createdCardIds, ...plan.pairs.map((pair) => pair.card.id)]);
 		deletedNotes.record({
 			listId: mapping.listId,
-			knownLinks: nextKnownLinks([...cards.map((c) => c.id), ...createdCardIds], have),
+			knownLinks: nextKnownLinks([...syncableCards.map((c) => c.id), ...createdCardIds], have),
 			newlyIgnored,
-			unignored: cards.filter((c) => deletedNotes.ignoredIds.has(c.id) && have.has(c.id)).map((c) => c.id),
+			unignored: syncableCards.filter((c) => deletedNotes.ignoredIds.has(c.id) && have.has(c.id)).map((c) => c.id),
 		});
 	}
 
@@ -658,6 +672,7 @@ export async function syncAllMappings(
 		options.cardFate.archiveFolder !== "";
 	const allNotes = vault.listNotes("");
 	const cardIndex = options.syncAttachments === false ? undefined : buildCardIndex(vault, allNotes);
+	const shortLinkCache = options.shortLinkCache ?? new Map<string, string>();
 
 	const runnable = mappings.filter((mapping) => {
 		if (!mappingBoard(mapping, options).fellBack) return true;
@@ -690,7 +705,7 @@ export async function syncAllMappings(
 				vault,
 				client,
 				mapping,
-				{ ...options, boardActions: options.boardActions ?? share.boardActions },
+				{ ...options, shortLinkCache, boardActions: options.boardActions ?? share.boardActions },
 				reporter,
 				share.boardCards,
 				signal,
@@ -757,8 +772,10 @@ async function createArchivedCardNotes(
 	const linked = buildCardIndex(vault, vault.listNotes(""));
 	const cardRefKey = options.cardRefFrontmatterKey ?? DEFAULT_CARD_REF_KEY;
 	const templates = new Map<string, string | null>();
+	const isSep = separatorFilterFor(options);
 	for (const card of boardCards) {
 		if (signal?.aborted) break;
+		if (isSep?.(card)) continue;
 		const mapping = card.closed === true ? mappings.find((candidate) => candidate.listId === card.idList) : undefined;
 		if (!mapping || linked.has(card.id)) continue;
 		if (!resolveOverride(mapping.allowCreateOverride, options.allowCreate)) continue;

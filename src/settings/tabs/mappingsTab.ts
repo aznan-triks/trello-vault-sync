@@ -1,7 +1,13 @@
 import { Setting } from "obsidian";
 import { boardForMapping, registeredBoards, setMappingBoard } from "../../core/boardResolve";
 import type { MappingOverride } from "../../core/mappingOverride";
-import { DEFAULT_SECTION_KEY, type SectionPlacement, type SectionSource } from "../../core/sections";
+import {
+	DEFAULT_SECTION_KEY,
+	type SectionPlacement,
+	type SectionSource,
+	type SectionSubfolderDepth,
+	type UnsectionedPlacement,
+} from "../../core/sections";
 import { TrelloPickerSuggest } from "../../ui/TrelloPickerSuggest";
 import { VaultPathSuggest } from "../../ui/VaultPathSuggest";
 import type { SettingsTabHost } from "../host";
@@ -16,6 +22,16 @@ const SECTION_SOURCE_LABELS: Record<SectionSource, string> = {
 	auto: "The property, else the subfolder",
 	frontmatter: "The property only",
 	subfolder: "The subfolder only",
+};
+
+const SECTION_SUBFOLDER_DEPTH_LABELS: Record<SectionSubfolderDepth, string> = {
+	first: "First subfolder only",
+	deepest: "Deepest matching subfolder (fall back to parent)",
+};
+
+const UNSECTIONED_PLACEMENT_LABELS: Record<UnsectionedPlacement, string> = {
+	bottom: "At the bottom of the list",
+	"before-first": "Before the first separator",
 };
 
 function renderMappingOverride(
@@ -112,7 +128,7 @@ function renderSeparators(host: SettingsTabHost, root: HTMLElement): void {
 		new Setting(holder)
 			.setName("Section of a note")
 			.setDesc(
-				"Where a note names its section: the subfolder is the first folder under the mapped folder (Cities/Paris/x.md under the mapped folder is in Cities).",
+				"Where a note names its section: its frontmatter property, its subfolder under the mapped folder, or the property first and the subfolder otherwise.",
 			)
 			.addDropdown((dropdown) => {
 				for (const [value, label] of Object.entries(SECTION_SOURCE_LABELS)) dropdown.addOption(value, label);
@@ -126,6 +142,39 @@ function renderSeparators(host: SettingsTabHost, root: HTMLElement): void {
 
 	host.track(
 		new Setting(holder)
+			.setName("Subfolder resolution")
+			.setDesc(
+				"For nested subfolders under a mapped folder (e.g. World/Cities/Paris/x.md): match only the first-level subfolder (Cities), " +
+					"or check from deepest to shallowest against existing separators (Paris first, falling back to Cities).",
+			)
+			.addDropdown((dropdown) => {
+				for (const [value, label] of Object.entries(SECTION_SUBFOLDER_DEPTH_LABELS)) dropdown.addOption(value, label);
+				dropdown.setValue(settings.sectionSubfolderDepth).onChange((value) => {
+					settings.sectionSubfolderDepth = value as SectionSubfolderDepth;
+					void host.save();
+				});
+			}),
+		"sectionSubfolderDepth",
+	);
+
+	host.track(
+		new Setting(holder)
+			.setName("Notes without a section")
+			.setDesc(
+				"Where a new card goes when its note names no section (for example, a note directly inside a mapped folder that also has subfolders).",
+			)
+			.addDropdown((dropdown) => {
+				for (const [value, label] of Object.entries(UNSECTIONED_PLACEMENT_LABELS)) dropdown.addOption(value, label);
+				dropdown.setValue(settings.sectionUnsectionedPlacement).onChange((value) => {
+					settings.sectionUnsectionedPlacement = value as UnsectionedPlacement;
+					void host.save();
+				});
+			}),
+		"sectionUnsectionedPlacement",
+	);
+
+	host.track(
+		new Setting(holder)
 			.setName("Section property")
 			.setDesc("The property holding the section name. Empty resets it to the default key.")
 			.addText((text) =>
@@ -135,6 +184,21 @@ function renderSeparators(host: SettingsTabHost, root: HTMLElement): void {
 				}),
 			),
 		"sectionFrontmatterKey",
+	);
+
+	host.track(
+		new Setting(holder)
+			.setName("Skip separator cards during folder sync")
+			.setDesc(
+				"On by default — separator cards are never turned into notes or matched by name during folder syncs.",
+			)
+			.addToggle((toggle) => {
+				toggle.setValue(settings.syncExcludeSeparatorCards).onChange((value) => {
+					settings.syncExcludeSeparatorCards = value;
+					void host.save();
+				});
+			}),
+		"syncExcludeSeparatorCards",
 	);
 	host.groupHint(root, holder);
 }

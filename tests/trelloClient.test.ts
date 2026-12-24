@@ -418,6 +418,24 @@ describe("TrelloClient backoff correctness", () => {
 		expect(sleep).toHaveBeenCalledWith(2000);
 	});
 
+	test("matches Retry-After case-insensitively and ignores blank values", async () => {
+		const upper = stubTransport([
+			{ status: 429, text: "", headers: { "Retry-After": "3" } },
+			ok({ id: "c1" }),
+		]);
+		const sleepUpper = vi.fn(async () => {});
+		await new TrelloClient(CREDENTIALS, upper.transport, { maxRetries: 1, baseDelayMs: 10, sleep: sleepUpper }).getCard("c1");
+		expect(sleepUpper).toHaveBeenCalledWith(3000);
+
+		const blank = stubTransport([
+			{ status: 429, text: "", headers: { "retry-after": "   " } },
+			ok({ id: "c1" }),
+		]);
+		const sleepBlank = vi.fn(async () => {});
+		await new TrelloClient(CREDENTIALS, blank.transport, { maxRetries: 1, baseDelayMs: 50, sleep: sleepBlank }).getCard("c1");
+		expect(sleepBlank).toHaveBeenCalledWith(50);
+	});
+
 	test("reports each retry through onRetry before sleeping", async () => {
 		const { transport } = stubTransport([{ status: 429, text: "" }, ok({ id: "c1" })]);
 		const order: string[] = [];
@@ -488,6 +506,17 @@ describe("TrelloClient cancellation and timeout", () => {
 		await expect(api.getCard("c1")).resolves.toMatchObject({ id: "c1" });
 		expect(calls).toBe(2);
 		expect(sleep).toHaveBeenCalledTimes(1);
+	});
+
+	test("requestTimeoutMs: 0 disables per-attempt timeout instead of aborting immediately", async () => {
+		let receivedSignal: AbortSignal | undefined;
+		const transport = async (_req: HttpRequest, signal?: AbortSignal): Promise<HttpResponse> => {
+			receivedSignal = signal;
+			return ok({ id: "c1" });
+		};
+		const api = new TrelloClient(CREDENTIALS, transport, { maxRetries: 0, requestTimeoutMs: 0 });
+		await expect(api.getCard("c1")).resolves.toMatchObject({ id: "c1" });
+		expect(receivedSignal).toBeUndefined();
 	});
 });
 

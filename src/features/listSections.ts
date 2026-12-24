@@ -25,11 +25,17 @@ export async function fileCreatedCard(
 	rules: SectionRules,
 	sections: Section<TrelloCard>[],
 	card: TrelloCard,
-	asked: number | "bottom" | undefined,
+	asked: number | "top" | "bottom" | undefined,
 	reporter: Reporter,
 	signal?: AbortSignal,
 ): Promise<Section<TrelloCard>[]> {
-	if (typeof asked === "number" && card.pos !== asked) {
+	const firstSepPos = sections.find((section) => section.separator !== null)?.separator?.pos;
+	const topRenumbered =
+		asked === "top" &&
+		card.pos !== undefined &&
+		firstSepPos !== undefined &&
+		card.pos >= firstSepPos;
+	if ((typeof asked === "number" && card.pos !== asked) || topRenumbered) {
 		try {
 			return await readSections(client, listId, rules, signal);
 		} catch (error) {

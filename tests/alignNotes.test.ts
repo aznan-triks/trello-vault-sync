@@ -645,4 +645,22 @@ describe("alignNotes: batch execution & lifecycle", () => {
 		expect(result.notesScanned).toBe(1);
 		expect(result.notesModified).toBe(0);
 	});
+
+	test("respects custom cardRefFrontmatterKey for missing-plugin-note-id and OperationGuard key", async () => {
+		const settings = createSettings({
+			cardRefFrontmatterKey: "custom_card_ref",
+			writeTrelloPluginNoteId: true,
+		});
+		const vault = new FakeVault({
+			"custom.md": { content: '---\ncustom_card_ref: "b1;customCard99"\n---\n\nBody' },
+		});
+		const guard = new OperationGuard();
+		const spy = vi.spyOn(guard, "withKey");
+
+		const result = await alignNotes(vault, vault.listNotes(""), ["missing-plugin-note-id"], settings, { guard });
+
+		expect(result.notesModified).toBe(1);
+		expect(spy).toHaveBeenCalledWith("card:customCard99", expect.any(Function));
+		expect(typeof vault.readFrontmatter(vault.note("custom.md"))?.trello_plugin_note_id).toBe("string");
+	});
 });

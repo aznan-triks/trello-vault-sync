@@ -78,8 +78,11 @@ describe("boardForList / boardForFolder", () => {
 		expect(boardForList("unmapped", withMappings)).toBe("default");
 	});
 
-	test("a folder takes the board of its mapping, or null when it is not mapped", () => {
+	test("a folder takes the board of its mapping (including subfolders when enabled), or null when it is not mapped", () => {
 		expect(boardForFolder("B", withMappings)).toBe("b2");
+		expect(boardForFolder("B/Sub/Deep", withMappings)).toBe("b2");
+		expect(boardForFolder("B/Sub/Deep", withMappings, false)).toBeNull();
+		expect(boardForFolder("B_Sibling", withMappings)).toBeNull();
 		expect(boardForFolder("A", withMappings)).toBe("default");
 		expect(boardForFolder("Elsewhere", withMappings)).toBeNull();
 	});

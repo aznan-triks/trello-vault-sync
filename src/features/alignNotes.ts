@@ -79,8 +79,9 @@ export async function alignNote(
 			hasCardRef = false;
 		}
 	}
+	const cardRefKey = settings.cardRefFrontmatterKey || DEFAULT_CARD_REF_KEY;
 	if (!hasCardRef && frontmatter) {
-		hasCardRef = parseCardRef(frontmatter[DEFAULT_CARD_REF_KEY]) !== null;
+		hasCardRef = parseCardRef(frontmatter[cardRefKey]) !== null;
 	}
 
 	let hasChecklist = false;
@@ -209,10 +210,11 @@ export async function alignNotes(
 				cardId = null;
 			}
 
+			const cardRefKey = settings.cardRefFrontmatterKey || DEFAULT_CARD_REF_KEY;
 			if (!cardId) {
 				const fm = vault.readFrontmatter(note);
-				if (fm && DEFAULT_CARD_REF_KEY in fm) {
-					const parsed = parseCardRef(fm[DEFAULT_CARD_REF_KEY]);
+				if (fm && cardRefKey in fm) {
+					const parsed = parseCardRef(fm[cardRefKey]);
 					if (parsed?.cardId) {
 						cardId = parsed.cardId.trim();
 					}

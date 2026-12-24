@@ -1,4 +1,5 @@
-import { extractCardShortLink, formatWikilink } from "../core/attachmentRef";
+import type { AttachmentPathResult } from "../core/attachmentPath";
+import { extractCardShortLink, formatLocalLink, formatWikilink, type CoverLocalFormat } from "../core/attachmentRef";
 import type { CardRefStore, NoteHandle } from "../obsidian/gateway";
 import type { TrelloAttachment, TrelloClient } from "../trello/client";
 
@@ -29,14 +30,21 @@ function pushUnique(list: string[], value: string): void {
 	if (!list.includes(value)) list.push(value);
 }
 
+export interface LocalAttachmentLinkOptions {
+	format: CoverLocalFormat;
+	plannedPaths: ReadonlyMap<string, AttachmentPathResult>;
+	exists: (path: string) => boolean;
+}
+
 /**
- * Fetches a card's attachments and splits them into plain urls and card-link
+ * Fetches a card's attachments and splits them into plain urls (or local vault
+ * links when `localOptions` is given and the file exists locally) and card-link
  * wikilinks, each deduplicated by exact match (a card can carry the same
  * attachment or the same linked card more than once). A card-link
  * attachment's url only carries the linked card's shortLink, not its real id,
- * so resolving it against `cardIndex` costs one extra `getCard` call per such
- * attachment. `known` is the card's attachment list when it was already fetched
- * with the card (see `TrelloClient` `CardIncludes`) — no request for it then.
+ * so resolving it against `cardIndex` costs one extra `getCard` call per
+ * uncached shortLink. `known` is the card's attachment list when it was already
+ * fetched with the card (see `TrelloClient` `CardIncludes`) — no request for it then.
  */
 export async function resolveAttachments(
 	client: TrelloClient,
@@ -44,6 +52,8 @@ export async function resolveAttachments(
 	cardIndex: Map<string, NoteHandle>,
 	signal?: AbortSignal,
 	known?: TrelloAttachment[],
+	localOptions?: LocalAttachmentLinkOptions,
+	shortLinkCache?: Map<string, string>,
 ): Promise<ResolvedAttachments> {
 	const attachments = known ?? (await client.getCardAttachments(cardId, signal));
 	const urls: string[] = [];
@@ -51,11 +61,23 @@ export async function resolveAttachments(
 	for (const attachment of attachments) {
 		const shortLink = extractCardShortLink(attachment.url);
 		if (shortLink === null) {
+			if (localOptions && attachment.isUpload) {
+				const planned = localOptions.plannedPaths.get(attachment.id);
+				if (planned?.ok && localOptions.exists(planned.path)) {
+					pushUnique(urls, formatLocalLink(planned.path, localOptions.format));
+					continue;
+				}
+			}
 			pushUnique(urls, attachment.url);
 			continue;
 		}
-		const linkedCard = await client.getCard(shortLink, signal);
-		const note = cardIndex.get(linkedCard.id);
+		let linkedCardId = shortLinkCache?.get(shortLink);
+		if (linkedCardId === undefined) {
+			const linkedCard = await client.getCard(shortLink, signal);
+			linkedCardId = linkedCard.id;
+			shortLinkCache?.set(shortLink, linkedCardId);
+		}
+		const note = cardIndex.get(linkedCardId);
 		pushUnique(linkedCards, formatWikilink(note ? note.basename : attachment.name));
 	}
 	return { urls, linkedCards };

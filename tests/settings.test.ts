@@ -568,6 +568,24 @@ describe("normalizeSettings", () => {
 		);
 	});
 
+	test("normalizes downloadAttachments, preferLocalAttachments, and attachmentsLocalFormat defensively", () => {
+		const defaults = normalizeSettings({});
+		expect(defaults.downloadAttachments).toBe(false);
+		expect(defaults.preferLocalAttachments).toBe(true);
+		expect(defaults.attachmentsLocalFormat).toBe("vault-path");
+
+		expect(normalizeSettings({ downloadAttachments: "true" as unknown as boolean }).downloadAttachments).toBe(false);
+		expect(normalizeSettings({ downloadAttachments: true }).downloadAttachments).toBe(true);
+
+		expect(normalizeSettings({ preferLocalAttachments: false }).preferLocalAttachments).toBe(false);
+		expect(normalizeSettings({ preferLocalAttachments: "false" as unknown as boolean }).preferLocalAttachments).toBe(true);
+
+		expect(normalizeSettings({ attachmentsLocalFormat: "wikilink" }).attachmentsLocalFormat).toBe("wikilink");
+		expect(normalizeSettings({ attachmentsLocalFormat: "invalid" as unknown as "wikilink" }).attachmentsLocalFormat).toBe(
+			"vault-path",
+		);
+	});
+
 	test("defaults orphanCardBatchCreate to true and keeps explicit false", () => {
 		expect(normalizeSettings({}).orphanCardBatchCreate).toBe(true);
 		expect(normalizeSettings({ orphanCardBatchCreate: false }).orphanCardBatchCreate).toBe(false);
@@ -594,14 +612,55 @@ describe("normalizeSettings — onLinkedNoteDeleted", () => {
 describe("normalizeSettings — separator cards", () => {
 	test("off by default (no label), last in the section, property then subfolder", () => {
 		const s = normalizeSettings({});
-		expect([s.separatorLabelName, s.separatorPlacement, s.sectionSource, s.sectionFrontmatterKey]).toEqual(["", "last", "auto", "trello_section"]);
+		expect([
+			s.separatorLabelName,
+			s.separatorPlacement,
+			s.sectionSource,
+			s.sectionSubfolderDepth,
+			s.sectionUnsectionedPlacement,
+			s.sectionFrontmatterKey,
+		]).toEqual(["", "last", "auto", "first", "bottom", "trello_section"]);
 	});
 
 	test("keeps good values, trims the label, falls back on bad ones", () => {
-		const good = normalizeSettings({ separatorLabelName: " Separator ", separatorPlacement: "first", sectionSource: "subfolder", sectionFrontmatterKey: "part" });
-		expect([good.separatorLabelName, good.separatorPlacement, good.sectionSource, good.sectionFrontmatterKey]).toEqual(["Separator", "first", "subfolder", "part"]);
-		const bad = normalizeSettings({ separatorLabelName: 3, separatorPlacement: "middle", sectionSource: "path", sectionFrontmatterKey: "  " } as never);
-		expect([bad.separatorLabelName, bad.separatorPlacement, bad.sectionSource, bad.sectionFrontmatterKey]).toEqual(["", "last", "auto", "trello_section"]);
+		const good = normalizeSettings({
+			separatorLabelName: " Separator ",
+			separatorPlacement: "first",
+			sectionSource: "subfolder",
+			sectionSubfolderDepth: "deepest",
+			sectionUnsectionedPlacement: "before-first",
+			sectionFrontmatterKey: "part",
+		});
+		expect([
+			good.separatorLabelName,
+			good.separatorPlacement,
+			good.sectionSource,
+			good.sectionSubfolderDepth,
+			good.sectionUnsectionedPlacement,
+			good.sectionFrontmatterKey,
+		]).toEqual(["Separator", "first", "subfolder", "deepest", "before-first", "part"]);
+		const bad = normalizeSettings({
+			separatorLabelName: 3,
+			separatorPlacement: "middle",
+			sectionSource: "path",
+			sectionSubfolderDepth: "all",
+			sectionUnsectionedPlacement: "middle",
+			sectionFrontmatterKey: "  ",
+		} as never);
+		expect([
+			bad.separatorLabelName,
+			bad.separatorPlacement,
+			bad.sectionSource,
+			bad.sectionSubfolderDepth,
+			bad.sectionUnsectionedPlacement,
+			bad.sectionFrontmatterKey,
+		]).toEqual(["", "last", "auto", "first", "bottom", "trello_section"]);
+		expect(normalizeSettings({}).auditExcludeSeparatorCards).toBe(true);
+		expect(normalizeSettings({ auditExcludeSeparatorCards: false }).auditExcludeSeparatorCards).toBe(false);
+		expect(normalizeSettings({ auditExcludeSeparatorCards: "yes" } as never).auditExcludeSeparatorCards).toBe(true);
+		expect(normalizeSettings({}).syncExcludeSeparatorCards).toBe(true);
+		expect(normalizeSettings({ syncExcludeSeparatorCards: false }).syncExcludeSeparatorCards).toBe(false);
+		expect(normalizeSettings({ syncExcludeSeparatorCards: "yes" } as never).syncExcludeSeparatorCards).toBe(true);
 	});
 });
 

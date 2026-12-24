@@ -14,16 +14,30 @@ export type SectionPlacement = "first" | "last";
 export const SECTION_PLACEMENTS: readonly SectionPlacement[] = ["first", "last"];
 export const DEFAULT_SECTION_PLACEMENT: SectionPlacement = "last";
 
-/** Where a note names its section: its property, its first-level subfolder under the mapped folder, or the property first and the subfolder otherwise. */
+/** Where a note names its section: its property, its subfolder under the mapped folder, or the property first and the subfolder otherwise. */
 export type SectionSource = "auto" | "frontmatter" | "subfolder";
 export const SECTION_SOURCES: readonly SectionSource[] = ["auto", "frontmatter", "subfolder"];
 export const DEFAULT_SECTION_SOURCE: SectionSource = "auto";
+
+/** How subfolder names are matched against separators: only the first-level subfolder, or deepest-to-shallowest fallback. */
+export type SectionSubfolderDepth = "first" | "deepest";
+export const SECTION_SUBFOLDER_DEPTHS: readonly SectionSubfolderDepth[] = ["first", "deepest"];
+export const DEFAULT_SECTION_SUBFOLDER_DEPTH: SectionSubfolderDepth = "first";
+
+/** Where an unsectioned note goes in a list with separators: at the bottom of the list, or before the first separator. */
+export type UnsectionedPlacement = "bottom" | "before-first";
+export const UNSECTIONED_PLACEMENTS: readonly UnsectionedPlacement[] = ["bottom", "before-first"];
+export const DEFAULT_UNSECTIONED_PLACEMENT: UnsectionedPlacement = "bottom";
 
 export interface SectionRules {
 	labelName: string;
 	placement: SectionPlacement;
 	source: SectionSource;
 	frontmatterKey: string;
+	/** Defaults to `"first"` when omitted. */
+	subfolderDepth?: SectionSubfolderDepth;
+	/** Defaults to `"bottom"` when omitted. */
+	unsectionedPlacement?: UnsectionedPlacement;
 }
 
 /** The rules the settings describe, or `null` while the separator label is empty: the feature is off. */
@@ -32,6 +46,8 @@ export function sectionRulesFrom(settings: {
 	separatorPlacement: SectionPlacement;
 	sectionSource: SectionSource;
 	sectionFrontmatterKey: string;
+	sectionSubfolderDepth?: SectionSubfolderDepth;
+	sectionUnsectionedPlacement?: UnsectionedPlacement;
 }): SectionRules | null {
 	const labelName = settings.separatorLabelName.trim();
 	return labelName === ""
@@ -41,6 +57,10 @@ export function sectionRulesFrom(settings: {
 				placement: settings.separatorPlacement,
 				source: settings.sectionSource,
 				frontmatterKey: settings.sectionFrontmatterKey,
+				...(settings.sectionSubfolderDepth !== undefined && { subfolderDepth: settings.sectionSubfolderDepth }),
+				...(settings.sectionUnsectionedPlacement !== undefined && {
+					unsectionedPlacement: settings.sectionUnsectionedPlacement,
+				}),
 			};
 }
 
@@ -100,25 +120,39 @@ export function mappingFolderFor(path: string, folders: readonly string[]): stri
 	return folders.filter((folder) => notesInFolder([{ path }], folder).length > 0).sort((a, b) => b.length - a.length)[0];
 }
 
-/** First folder under the mapped folder when the note sits deeper than the mapped folder itself; `undefined` mapped folder = unknown, so none. */
-function subfolderSection(path: string, mappingFolder: string | undefined): string | null {
-	if (mappingFolder === undefined) return null;
+/** Subfolder names from shallowest to deepest under the mapped folder; empty when the note sits directly in it or outside it. */
+function subfolderChain(path: string, mappingFolder: string | undefined): string[] {
+	if (mappingFolder === undefined) return [];
 	const root = mappingFolder.replace(/^\/+|\/+$/g, "");
 	const prefix = root === "" ? "" : `${root}/`;
-	if (!path.startsWith(prefix)) return null;
+	if (!path.startsWith(prefix)) return [];
 	const segments = path.slice(prefix.length).split("/");
-	return segments.length > 1 ? (segments[0] ?? null) : null;
+	return segments.length > 1 ? segments.slice(0, -1).filter((segment) => segment !== "") : [];
 }
 
-/** The section name a note asks for, or `null` when it names none (the card then goes to the end of the list, as it always did). */
+/** Ordered candidate section names for a note: frontmatter wins if configured and present; else subfolder(s) per `subfolderDepth`. */
+function sectionCandidates(
+	path: string,
+	mappingFolder: string | undefined,
+	frontmatter: Record<string, unknown> | null,
+	rules: Pick<SectionRules, "source" | "frontmatterKey" | "subfolderDepth">,
+): string[] {
+	const property = rules.source === "subfolder" ? null : propertySection(frontmatter?.[rules.frontmatterKey]);
+	if (property !== null) return [property];
+	if (rules.source === "frontmatter") return [];
+	const chain = subfolderChain(path, mappingFolder);
+	if (chain.length === 0) return [];
+	return rules.subfolderDepth === "deepest" ? [...chain].reverse() : [chain[0]!];
+}
+
+/** The primary section name a note asks for, or `null` when it names none. */
 export function sectionOfNote(
 	path: string,
 	mappingFolder: string | undefined,
 	frontmatter: Record<string, unknown> | null,
-	rules: Pick<SectionRules, "source" | "frontmatterKey">,
+	rules: Pick<SectionRules, "source" | "frontmatterKey" | "subfolderDepth">,
 ): string | null {
-	const property = rules.source === "subfolder" ? null : propertySection(frontmatter?.[rules.frontmatterKey]);
-	return property !== null || rules.source === "frontmatter" ? property : subfolderSection(path, mappingFolder);
+	return sectionCandidates(path, mappingFolder, frontmatter, rules)[0] ?? null;
 }
 
 /** Halfway between two positions; `"bottom"` when either is unknown, so a card never gets a NaN position. */
@@ -154,15 +188,30 @@ export function positionInSection(
 	return next ? middle(before.pos, next.pos) : "bottom";
 }
 
+/**
+ * The `pos` that puts an unsectioned card before the list's first separator,
+ * or `"bottom"` when the list contains no separators at all.
+ */
+function positionBeforeFirstSeparator(sections: readonly Section[], placement: SectionPlacement): number | "top" | "bottom" {
+	const firstSep = sections.find((section) => section.separator !== null)?.separator;
+	if (!firstSep) return "bottom";
+	const lead = sections[0]?.separator === null ? sections[0] : null;
+	if (placement === "last" && lead && lead.cards.length > 0) {
+		const pos = middle(lead.cards.at(-1)?.pos, firstSep.pos);
+		if (pos !== "bottom") return pos;
+	}
+	return "top";
+}
+
 export interface SectionTarget {
-	pos: number | "bottom";
+	pos: number | "top" | "bottom";
 	/** The section the card goes in; `null` when the note names none, or none exists. */
 	section: string | null;
 	/** The section the note names although no separator carries that name: the card goes to the end of the list. */
 	missing: string | null;
 }
 
-/** Where the card of one note goes: its section if it names one that exists, the end of the list otherwise. */
+/** Where the card of one note goes: its section if it names one that exists, or unsectioned placement / end of the list otherwise. */
 export function sectionTarget(
 	sections: readonly Section[],
 	path: string,
@@ -171,10 +220,19 @@ export function sectionTarget(
 	rules: SectionRules,
 	maxNameLength?: number,
 ): SectionTarget {
-	const name = sectionOfNote(path, mappingFolder, frontmatter, rules);
-	if (name === null) return { pos: "bottom", section: null, missing: null };
-	const pos = positionInSection(sections, name, rules.placement, maxNameLength);
-	return pos === null ? { pos: "bottom", section: null, missing: name } : { pos, section: name, missing: null };
+	const candidates = sectionCandidates(path, mappingFolder, frontmatter, rules);
+	if (candidates.length === 0) {
+		const pos =
+			rules.unsectionedPlacement === "before-first"
+				? positionBeforeFirstSeparator(sections, rules.placement)
+				: "bottom";
+		return { pos, section: null, missing: null };
+	}
+	for (const name of candidates) {
+		const pos = positionInSection(sections, name, rules.placement, maxNameLength);
+		if (pos !== null) return { pos, section: name, missing: null };
+	}
+	return { pos: "bottom", section: null, missing: candidates[0]! };
 }
 
 /** The journal line (after the note's name) for a note whose section no separator carries. */

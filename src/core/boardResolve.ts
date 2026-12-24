@@ -1,4 +1,5 @@
 import type { CardRef } from "./cardRef";
+import { findMappingForFolder } from "./phantomCardDestination";
 
 /** Label for the default board, whose name the settings do not keep. */
 export const DEFAULT_BOARD_LABEL = "Default board";
@@ -62,12 +63,13 @@ export function boardForList(
 	return mapping ? boardForMapping(mapping, settings).boardId : settings.boardId;
 }
 
-/** The board of the mapping on exactly this folder, or `null` when the folder is not mapped. */
+/** The board of the mapping covering this folder (including mapped ancestors when `allowSubfolders` is enabled), or `null` when no mapping covers it. */
 export function boardForFolder(
 	folder: string,
 	settings: BoardSettings & { mappings: readonly { folder: string; boardId?: string }[] },
+	allowSubfolders = true,
 ): string | null {
-	const mapping = settings.mappings.find((candidate) => candidate.folder === folder);
+	const mapping = findMappingForFolder(folder, settings.mappings, allowSubfolders);
 	return mapping ? boardForMapping(mapping, settings).boardId : null;
 }
 

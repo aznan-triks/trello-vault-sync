@@ -83,7 +83,7 @@ export async function syncVault(
 	});
 	stats.unlinked = notes.length - linked.length;
 
-	const noteOptions = { ...options, cardsFetchedAt: Date.now() };
+	const noteOptions = { ...options, cardsFetchedAt: Date.now(), shortLinkCache: options.shortLinkCache ?? new Map<string, string>() };
 	// One series of reads per board a linked note names; a card is looked up among the cards of every board read.
 	const boardIds = linked.length === 0 ? [target.boardId] : [...new Set(linked.map((entry) => entry.boardId))];
 	const byId = new Map<string, { card: TrelloCard; boardId: string }>();

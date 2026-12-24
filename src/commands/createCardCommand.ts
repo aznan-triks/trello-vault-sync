@@ -51,7 +51,9 @@ async function sectionTargetFor(
 		ctx.settings.mappings.filter((mapping) => mapping.listId === listId).map((mapping) => mapping.folder),
 	);
 	const frontmatter = ctx.vault.readFrontmatter(note);
-	if (sectionOfNote(note.path, mappingFolder, frontmatter, rules) === null) return { target: { pos: "bottom", section: null, missing: null } };
+	if (sectionOfNote(note.path, mappingFolder, frontmatter, rules) === null && rules.unsectionedPlacement !== "before-first") {
+		return { target: { pos: "bottom", section: null, missing: null } };
+	}
 	let pending = lists.get(listId);
 	if (!pending) {
 		pending = readSections(ctx.client(reporter), listId, rules, signal);
@@ -144,6 +146,7 @@ export async function batchCreateCardsFromNotesAction(
 					ctx.settings.mappings,
 					fallbackListId,
 					ctx.settings.phantomNotePreferFolderMapping,
+					ctx.settings.locationAllowSubfolders,
 				);
 				if (dest.needsPrompt || dest.listId.trim() === "") {
 					errors++;
@@ -226,6 +229,7 @@ export async function createCardFromActiveNote(ctx: CommandContext): Promise<voi
 		ctx.settings.mappings,
 		ctx.settings.phantomCardListId,
 		ctx.settings.phantomNotePreferFolderMapping,
+		ctx.settings.locationAllowSubfolders,
 	);
 
 	if (!dest.needsPrompt) {
@@ -283,6 +287,7 @@ export async function createCardsFromPhantomNotes(ctx: CommandContext): Promise<
 			aliveCardIds,
 			ctx.settings.phantomNoteScope,
 			mappedFolders,
+			ctx.settings.locationAllowSubfolders,
 		);
 
 		if (candidates.length === 0) {
@@ -308,6 +313,7 @@ export async function createCardsFromPhantomNotes(ctx: CommandContext): Promise<
 					ctx.settings.mappings,
 					ctx.settings.phantomCardListId,
 					ctx.settings.phantomNotePreferFolderMapping,
+					ctx.settings.locationAllowSubfolders,
 				).needsPrompt,
 			);
 
@@ -356,6 +362,7 @@ export async function createCardsFromPhantomNotes(ctx: CommandContext): Promise<
 					ctx.settings.mappings,
 					ctx.settings.phantomCardListId,
 					ctx.settings.phantomNotePreferFolderMapping,
+					ctx.settings.locationAllowSubfolders,
 				);
 				if (!dest.needsPrompt) {
 					void createCardFromNoteAction(ctx, single.note, dest.listId, listNames.get(dest.listId));

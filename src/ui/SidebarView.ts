@@ -1,7 +1,7 @@
 import { ItemView, Notice, Setting, setIcon, setTooltip, type App, type WorkspaceLeaf } from "obsidian";
 import type { CommandContext } from "../commands/context";
 import { ALL_SECTIONS, COMMANDS, type CommandDescriptor, type CommandSection } from "../commands/registry";
-import { cardLink } from "../core/cardViewModel";
+import { trelloCardUrl } from "../core/cardViewModel";
 import {
 	filterJournalEntries,
 	formatJournalForCopy,
@@ -92,7 +92,9 @@ export class SidebarView extends ItemView {
 		const metadataCache = this.app?.metadataCache ?? this.ctx.app?.metadataCache;
 		if (metadataCache && typeof metadataCache.on === "function" && typeof this.registerEvent === "function") {
 			this.registerEvent(
-				metadataCache.on("changed", () => {
+				metadataCache.on("changed", (file) => {
+					const activeFile = typeof workspace?.getActiveFile === "function" ? workspace.getActiveFile() : null;
+					if (file && activeFile && file.path !== activeFile.path) return;
 					this.refreshActiveNoteCard();
 				}),
 			);
@@ -341,7 +343,7 @@ export class SidebarView extends ItemView {
 				text: "Trello",
 			});
 			openTrelloBtn.addEventListener("click", () => {
-				const url = cardLink(`https://trello.com/c/${encodeURIComponent(ref.cardId)}`, this.ctx.settings.cardView.openLinksIn);
+				const url = trelloCardUrl(ref.cardId, this.ctx.settings.cardView.openLinksIn);
 				window.open(url, "_blank", "noopener");
 			});
 		} else {
@@ -495,6 +497,7 @@ export class SidebarView extends ItemView {
 			if (!query) return true;
 			return (
 				cmd.name.toLowerCase().includes(query) ||
+				cmd.description.toLowerCase().includes(query) ||
 				cmd.id.toLowerCase().includes(query) ||
 				cmd.section.toLowerCase().includes(query)
 			);

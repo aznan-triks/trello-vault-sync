@@ -315,4 +315,180 @@ describe("createFromAuditReport", () => {
 		expect(vault.contentOf(REPORT_PATH)).toContain("- [x] [Card One](https://trello.com/c/c1)");
 		expect(vault.contentOf(REPORT_PATH)).toContain("- [x] [[Ideas/Card One.md|Card One]]");
 	});
+
+	test("creates cards for subfolder unlinked notes in their mapped ancestor list and section when phantomNotePreferFolderMapping is true", async () => {
+		const subfolderReport = buildLinkReport({
+			scope: "",
+			timestamp: "t",
+			listNames: new Map([
+				["l-chars", "Characters"],
+				["l-ideas", "Ideas"],
+			]),
+			orphanCards: [],
+			phantomNotes: [],
+			unlinkedNotes: [
+				{
+					path: "WoT/30_Personnages/Troistagonistes/Zoom.md",
+					basename: "Zoom",
+					folder: "WoT/30_Personnages/Troistagonistes",
+					cardId: null,
+				},
+			],
+			checked: new Set(),
+		});
+		const vault = new FakeVault({
+			"WoT/30_Personnages/Troistagonistes/Zoom.md": { content: "hero body" },
+			[REPORT_PATH]: { content: subfolderReport },
+		});
+		const routed = routedTransport({
+			"/boards/board/cards": [],
+			"/boards/board/lists": [
+				{ id: "l-chars", name: "Characters" },
+				{ id: "l-ideas", name: "Ideas" },
+			],
+			"/lists/l-chars/cards": [
+				card({ id: "sep1", idList: "l-chars", name: "Troistagonistes", pos: 100, labels: [{ id: "s", name: "Separator", color: "purple" }] }),
+				card({ id: "c-end", idList: "l-chars", name: "Existing", pos: 200 }),
+			],
+			"/boards/board/labels": [],
+		});
+		const reporter = recordingReporter();
+		const captured = capturePicker();
+		const ctx: CommandContext = {
+			app: {} as CommandContext["app"],
+			vault,
+			settings: {
+				...DEFAULT_SETTINGS,
+				boardId: "board",
+				mappings: [
+					{ listId: "l-chars", folder: "WoT/30_Personnages", templateName: "" },
+					{ listId: "l-ideas", folder: "WoT/85_Ideas", templateName: "" },
+				],
+				phantomCardListId: "l-ideas",
+				phantomNotePreferFolderMapping: true,
+				locationAllowSubfolders: true,
+				separatorLabelName: "Separator",
+				sectionSource: "auto",
+				sectionSubfolderDepth: "deepest",
+				confirmBatchCreate: false,
+			},
+			journal: [],
+			history: [],
+			recordSyncRun: async () => {},
+			setHistory: async () => {},
+			client: () => new TrelloClient({ apiKey: "k", token: "t" }, routed.transport),
+			fetchBinary: async () => null,
+			run: async (_title, body) => {
+				await body(reporter, new AbortController().signal);
+			},
+			activeNote: () => null,
+			isSyncing: () => false,
+			ready: () => true,
+			noteOptions: () => ({ policy: "newer-wins", marginMs: 0, syncTitle: true, dryRun: false }),
+			folderOptions: () => ({
+				policy: "newer-wins",
+				marginMs: 0,
+				syncTitle: true,
+				dryRun: false,
+				allowCreate: true,
+				...FATE_OPTIONS,
+				boardId: "board",
+			}),
+			auditOptions: () => ({ scope: "", boardId: "board", reportPath: REPORT_PATH, timestamp: "t", excludedFolders: [] }),
+			activateSidebarView: async () => {},
+			saveSettings: async () => {},
+		};
+
+		await createFromAuditReport(ctx, "cards");
+		pick(captured, "All folders");
+		await flush();
+		await flush();
+
+		const posts = routed.requests.filter((r) => r.method === "POST" && r.url.includes("/cards"));
+		expect(posts).toHaveLength(1);
+		const params = new URLSearchParams(posts[0]!.body);
+		expect(params.get("idList")).toBe("l-chars");
+		expect(params.get("name")).toBe("Zoom");
+		expect(params.get("pos")).toBe("bottom");
+	});
+
+	test("filters separator cards out of resolveAgainstLiveData when auditExcludeSeparatorCards is enabled", async () => {
+		const sepCard = card({
+			id: "sep1",
+			idList: "l1",
+			name: "Section Header",
+			labels: [{ id: "s", name: "Separator", color: "purple" }],
+		});
+		const normalCard = card({ id: "c1", idList: "l1", name: "Card One" });
+		const sepReport = buildLinkReport({
+			scope: "",
+			timestamp: "t",
+			listNames: new Map([["l1", "To do"]]),
+			orphanCards: [
+				{ id: sepCard.id, name: sepCard.name, url: sepCard.url, idList: "l1" },
+				{ id: normalCard.id, name: normalCard.name, url: normalCard.url, idList: "l1" },
+			],
+			phantomNotes: [],
+			unlinkedNotes: [],
+			checked: new Set(),
+		});
+		const vault = new FakeVault({ [REPORT_PATH]: { content: sepReport } });
+		const routed = routedTransport({
+			"/boards/board/cards": [sepCard, normalCard],
+			"/boards/board/lists": [{ id: "l1", name: "To do" }],
+			"/boards/board/labels": [],
+		});
+		const makeCtx = (exclude: boolean): CommandContext => ({
+			app: {} as CommandContext["app"],
+			vault,
+			settings: {
+				...DEFAULT_SETTINGS,
+				boardId: "board",
+				mappings: [{ listId: "l1", folder: "Projects", templateName: "" }],
+				separatorLabelName: "Separator",
+				auditExcludeSeparatorCards: exclude,
+				confirmBatchCreate: false,
+			},
+			journal: [],
+			history: [],
+			recordSyncRun: async () => {},
+			setHistory: async () => {},
+			client: () => new TrelloClient({ apiKey: "k", token: "t" }, routed.transport),
+			fetchBinary: async () => null,
+			run: async (_title, body) => {
+				await body(recordingReporter(), new AbortController().signal);
+			},
+			activeNote: () => null,
+			isSyncing: () => false,
+			ready: () => true,
+			noteOptions: () => ({ policy: "newer-wins", marginMs: 0, syncTitle: true, dryRun: false }),
+			folderOptions: () => ({
+				policy: "newer-wins",
+				marginMs: 0,
+				syncTitle: true,
+				dryRun: false,
+				allowCreate: true,
+				...FATE_OPTIONS,
+				boardId: "board",
+			}),
+			auditOptions: () => ({ scope: "", boardId: "board", reportPath: REPORT_PATH, timestamp: "t", excludedFolders: [] }),
+			activateSidebarView: async () => {},
+			saveSettings: async () => {},
+		});
+
+		const capturedExcluded = capturePicker();
+		await createFromAuditReport(makeCtx(true), "notes");
+		pick(capturedExcluded, "All lists");
+		await flush();
+		await flush();
+		expect(vault.exists("Projects/Card One.md")).toBe(true);
+		expect(vault.exists("Projects/Section Header.md")).toBe(false);
+
+		const capturedIncluded = capturePicker();
+		await createFromAuditReport(makeCtx(false), "notes");
+		pick(capturedIncluded, "All lists");
+		await flush();
+		await flush();
+		expect(vault.exists("Projects/Section Header.md")).toBe(true);
+	});
 });

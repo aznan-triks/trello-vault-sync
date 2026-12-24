@@ -584,7 +584,8 @@ describe("create a card in its section (separator cards)", () => {
 			if (req.method === "POST") {
 				const body = new URLSearchParams(req.body);
 				const pos = body.get("pos");
-				return ok(card({ id: `new-${++created}`, idBoard: "board-1", idList: body.get("idList") ?? "", name: body.get("name") ?? "", pos: pos === "bottom" ? 1e9 : Number(pos) }));
+				const numericPos = pos === "bottom" ? 1e9 : pos === "top" ? 1 : Number(pos);
+				return ok(card({ id: `new-${++created}`, idBoard: "board-1", idList: body.get("idList") ?? "", name: body.get("name") ?? "", pos: numericPos }));
 			}
 			return ok(req.url.includes("/lists/") ? listCards : []);
 		};
@@ -743,5 +744,62 @@ describe("create a card in its section (separator cards)", () => {
 		await batchCreateCardsFromNotesAction(ctx, ["World/Cities/Lyon.md", "World/Cities/Paris.md"].map((path) => ({ note: vault.note(path), kind: "unlinked" as const })), LIST, "Inbox");
 
 		expect(calls.filter((c) => c.method === "POST").map((c) => new URLSearchParams(c.body).get("pos"))).toEqual(["250", "229376"]);
+	});
+
+	test("sectionSubfolderDepth=deepest matches deepest separator and falls back to parent", async () => {
+		const vault = new FakeVault({
+			"World/Cities/Districts/North/Sub.md": { content: "s" },
+			"World/Cities/Districts/Market.md": { content: "m" },
+		});
+		const cards = [
+			card({ id: "s1", name: "Cities", pos: 100, labels: [{ id: "x", name: "Separator", color: null }] }),
+			card({ id: "c1", name: "c1", pos: 150 }),
+			card({ id: "s2", name: "Districts", pos: 200, labels: [{ id: "x", name: "Separator", color: null }] }),
+			card({ id: "s3", name: "Races", pos: 300, labels: [{ id: "x", name: "Separator", color: null }] }),
+		];
+		const { client, posOfPosts } = routed(cards);
+		const { ctx } = fakeContext(vault, [], {
+			client,
+			settings: { ...SEPARATED, sectionSubfolderDepth: "deepest" },
+		});
+
+		await batchCreateCardsFromNotesAction(
+			ctx,
+			["World/Cities/Districts/Market.md", "World/Cities/Districts/North/Sub.md"].map((path) => ({
+				note: vault.note(path),
+				kind: "unlinked" as const,
+			})),
+			LIST,
+			"Inbox",
+		);
+
+		// First lands under Districts (between 200 and 300 -> 250); second has no "North" separator, falls back to "Districts" (between 250 and 300 -> 275).
+		expect(posOfPosts()).toEqual(["250", "275"]);
+	});
+
+	test("sectionUnsectionedPlacement=before-first places direct notes at the top before the first separator", async () => {
+		const vault = new FakeVault({
+			"World/DirectA.md": { content: "a" },
+			"World/DirectB.md": { content: "b" },
+		});
+		const { client, posOfPosts, listReads } = routed(LIST_CARDS);
+		const { ctx } = fakeContext(vault, [], {
+			client,
+			settings: { ...SEPARATED, sectionUnsectionedPlacement: "before-first" },
+		});
+
+		await batchCreateCardsFromNotesAction(
+			ctx,
+			["World/DirectA.md", "World/DirectB.md"].map((path) => ({
+				note: vault.note(path),
+				kind: "unlinked" as const,
+			})),
+			LIST,
+			"Inbox",
+		);
+
+		expect(listReads()).toHaveLength(1);
+		// DirectA goes to "top" (mock assigns pos=1); DirectB lands between DirectA (1) and Cities separator (100) -> 50.5.
+		expect(posOfPosts()).toEqual(["top", "50.5"]);
 	});
 });

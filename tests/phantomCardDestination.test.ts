@@ -1,6 +1,8 @@
 import { describe, expect, test } from "vitest";
 import {
+	findMappingForFolder,
 	findPhantomNoteCandidates,
+	isUnlinkedNoteInScope,
 	resolvePhantomCardDestination,
 } from "../src/core/phantomCardDestination";
 import type { PlannedNote } from "../src/core/folderPlan";
@@ -42,6 +44,57 @@ describe("resolvePhantomCardDestination", () => {
 
 		const destNoFallback = resolvePhantomCardDestination(undefined, mappings, "", false);
 		expect(destNoFallback).toEqual({ needsPrompt: true });
+	});
+
+	test("matches ancestor mapped folders for subfolder notes when allowSubfolders is true", () => {
+		const wotMappings = [
+			{ folder: "WoT/30_Personnages", listId: "list-chars" },
+			{ folder: "WoT/20_Monde", listId: "list-world" },
+			{ folder: "WoT/20_Monde/Villes", listId: "list-cities" },
+		];
+		// 1-level subfolder under mapped folder
+		expect(resolvePhantomCardDestination("WoT/30_Personnages/Troistagonistes", wotMappings, "list-ideas", true)).toEqual({
+			needsPrompt: false,
+			listId: "list-chars",
+		});
+		// 2-level nested subfolder under mapped folder
+		expect(resolvePhantomCardDestination("WoT/20_Monde/Lieux/Emplacements", wotMappings, "list-ideas", true)).toEqual({
+			needsPrompt: false,
+			listId: "list-world",
+		});
+		// Longest mapped ancestor wins when nested mappings overlap
+		expect(resolvePhantomCardDestination("WoT/20_Monde/Villes/Capitale", wotMappings, "list-ideas", true)).toEqual({
+			needsPrompt: false,
+			listId: "list-cities",
+		});
+		// Sibling folder sharing a prefix does NOT falsely match
+		expect(resolvePhantomCardDestination("WoT/30_Personnages_Extra/Other", wotMappings, "list-ideas", true)).toEqual({
+			needsPrompt: false,
+			listId: "list-ideas",
+		});
+		// Works when fallbackListId is empty too
+		expect(resolvePhantomCardDestination("WoT/30_Personnages/Troistagonistes", wotMappings, "", false)).toEqual({
+			needsPrompt: false,
+			listId: "list-chars",
+		});
+		// Exact match only when allowSubfolders is false
+		expect(resolvePhantomCardDestination("WoT/30_Personnages/Troistagonistes", wotMappings, "list-ideas", true, false)).toEqual({
+			needsPrompt: false,
+			listId: "list-ideas",
+		});
+	});
+});
+
+describe("findMappingForFolder", () => {
+	test("ignores trailing slashes and chooses deepest matching ancestor", () => {
+		const mappings = [
+			{ folder: "", listId: "root" },
+			{ folder: "WoT/", listId: "wot" },
+			{ folder: "WoT/20_Monde", listId: "world" },
+		];
+		expect(findMappingForFolder("WoT/20_Monde/Lieux/Pays", mappings)?.listId).toBe("world");
+		expect(findMappingForFolder("WoT/Other", mappings)?.listId).toBe("wot");
+		expect(findMappingForFolder("Outside", mappings)?.listId).toBe("root");
 	});
 });
 
@@ -97,5 +150,21 @@ describe("findPhantomNoteCandidates", () => {
 			{ note: notes[2], kind: "unlinked" },
 			{ note: notes[3], kind: "unlinked" },
 		]);
+	});
+
+	test("with scope 'mapped-folders-only', includes notes inside subfolders of mapped folders when allowSubfolders is true", () => {
+		const wotMapped = new Set(["WoT/30_Personnages", "WoT/20_Monde"]);
+		const wotNotes: PlannedNote[] = [
+			{ path: "WoT/30_Personnages/Troistagonistes/Zoom.md", basename: "Zoom", folder: "WoT/30_Personnages/Troistagonistes", mtime: 0, cardId: null },
+			{ path: "WoT/20_Monde/Lieux/Emplacements/Marais.md", basename: "Marais", folder: "WoT/20_Monde/Lieux/Emplacements", mtime: 0, cardId: null },
+			{ path: "WoT/30_Personnages_Old/Other.md", basename: "Other", folder: "WoT/30_Personnages_Old", mtime: 0, cardId: null },
+		];
+		expect(findPhantomNoteCandidates(wotNotes, aliveCardIds, "mapped-folders-only", wotMapped)).toEqual([
+			{ note: wotNotes[0], kind: "unlinked" },
+			{ note: wotNotes[1], kind: "unlinked" },
+		]);
+		expect(findPhantomNoteCandidates(wotNotes, aliveCardIds, "mapped-folders-only", wotMapped, false)).toEqual([]);
+		expect(isUnlinkedNoteInScope("WoT/20_Monde/Lieux/Emplacements", "mapped-folders-only", wotMapped, true)).toBe(true);
+		expect(isUnlinkedNoteInScope("WoT/20_Monde/Lieux/Emplacements", "mapped-folders-only", wotMapped, false)).toBe(false);
 	});
 });

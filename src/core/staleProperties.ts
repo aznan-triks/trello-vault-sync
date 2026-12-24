@@ -92,6 +92,7 @@ export interface AlignChange {
  * from Obsidian or Trello network layers.
  */
 export interface AlignSettings {
+	cardRefFrontmatterKey?: string;
 	syncDue: boolean;
 	dueFrontmatterKey: string;
 	syncLabels: boolean;

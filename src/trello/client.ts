@@ -628,11 +628,7 @@ export class TrelloClient {
 			},
 			signal,
 		);
-		try {
-			return JSON.parse(response.text) as TrelloCard;
-		} catch {
-			throw new TrelloError("Unreadable Trello response (invalid JSON).", response.status, false);
-		}
+		return this.parse<TrelloCard>(response);
 	}
 
 	/**
@@ -666,11 +662,7 @@ export class TrelloClient {
 
 	private async json<T>(path: string, params: Record<string, string>, signal?: AbortSignal): Promise<T> {
 		const response = await this.send({ url: this.buildUrl(path, params), method: "GET" }, signal);
-		try {
-			return JSON.parse(response.text) as T;
-		} catch {
-			throw new TrelloError("Unreadable Trello response (invalid JSON).", response.status, false);
-		}
+		return this.parse<T>(response);
 	}
 
 	private async send(request: HttpRequest, callerSignal?: AbortSignal): Promise<HttpResponse> {
@@ -686,10 +678,13 @@ export class TrelloClient {
 		// `maxRetries` counts the retries that follow the first attempt.
 		for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
 			let response: HttpResponse | undefined;
-			// A fresh timeout per attempt (not one budget for the whole retry loop), combined
+			// A fresh timeout per attempt (not one budget for the whole retry loop) when positive, combined
 			// with the caller's own signal so either one can cut the wait short.
-			const timeoutSignal = AbortSignal.timeout(this.requestTimeoutMs);
-			const combinedSignal = callerSignal ? AbortSignal.any([callerSignal, timeoutSignal]) : timeoutSignal;
+			const timeoutSignal = this.requestTimeoutMs > 0 ? AbortSignal.timeout(this.requestTimeoutMs) : undefined;
+			const combinedSignal =
+				callerSignal && timeoutSignal
+					? AbortSignal.any([callerSignal, timeoutSignal])
+					: (callerSignal ?? timeoutSignal);
 			try {
 				// The credentials travel in the query string, so a transport-level failure
 				// (DNS, offline, TLS) can carry the whole URL into a Notice or the console.
@@ -732,7 +727,12 @@ export class TrelloClient {
 
 	/** Trello's own Retry-After header, when present and valid, wins over the exponential formula. */
 	private computeDelay(attempt: number, response?: HttpResponse): number {
-		const retryAfter = Number(response?.headers?.["retry-after"]);
+		const headers = response?.headers;
+		const rawRetryAfter = headers
+			? Object.entries(headers).find(([key]) => key.toLowerCase() === "retry-after")?.[1]
+			: undefined;
+		const trimmed = typeof rawRetryAfter === "string" ? rawRetryAfter.trim() : "";
+		const retryAfter = trimmed === "" ? Number.NaN : Number(trimmed);
 		const delayMs =
 			Number.isFinite(retryAfter) && retryAfter >= 0
 				? retryAfter * 1000
